@@ -1,3 +1,11 @@
+# v0.1.64 (2026-11-30)
+Render audio kick fix for renders where the level song uses musicID 0.
+
+## Fixes
+- **Fixed delayed/sharp-cut song start in render (musicID 0)**: render begin no longer treats musicID 0 as unknown, so it performs the immediate audio kick instead of arming a deferred restart that could start the song late. Also removed a duplicate `startMusic()` call in the `m_musicPrepared` render-begin path and fixed music-position lookup to resolve musicID 0.
+
+---
+
 # v0.1.63 (2026-11-29)
 Practice checkpoint restore fix for SKC Record (Silicate parity).
 

@@ -1596,10 +1596,9 @@ bool Renderer::begin(PlayLayer* layer) {
     m_avSyncPrevSim = 0.0;
     if (auto* pl = PlayLayer::get()) {
 if (pl->m_musicPrepared) {
-        pl->startMusic();
         if (auto* engine = FMODAudioEngine::get()) {
             const int musicId = getLastMusicId();
-            if (musicId <= 0) {
+            if (musicId < 0) {
                 armMusicRestart();
                 m_audioKickUnknown = true;
                 m_audioKickResolved = false;

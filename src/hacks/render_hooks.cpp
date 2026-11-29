@@ -67,7 +67,7 @@ double musicPositionSeconds() {
         return -1.0;
     }
     FMOD::Channel* chan = nullptr;
-    if (s_lastMusicId > 0) {
+    if (s_lastMusicId >= 0) {
         const int chanId = audio->getMusicChannelID(s_lastMusicId);
         if (chanId >= 0) {
             chan = audio->channelForChannelID(chanId);
