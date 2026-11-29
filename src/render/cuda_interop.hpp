@@ -21,6 +21,7 @@ using CUcontext = void*;
 using CUstream = void*;
 using CUdeviceptr = unsigned long long;
 using CUgraphicsResource = void*;
+using CUarray = void*;
 
 namespace skkbot2 {
 namespace render {
@@ -30,6 +31,7 @@ using ::CUcontext;
 using ::CUstream;
 using ::CUdeviceptr;
 using ::CUgraphicsResource;
+using ::CUarray;
 
 enum CUmemorytype_enum {
     CU_MEMORYTYPE_HOST = 0x01,
@@ -65,6 +67,7 @@ public:
 
     bool isLoaded() const { return m_symbolsLoaded; }
     bool isReady() const { return m_initialized; }
+    bool hasTextureInterop() const { return m_textureInterop; }
 
     bool loadSymbols();
 
@@ -74,12 +77,21 @@ public:
 
     void unregisterGlBuffer(int slot);
 
+    bool registerGlTexture(int slot, unsigned int glTexId);
+
+    void unregisterGlTexture(int slot);
+
     void unregisterAll();
 
     bool copyGlBufferToNv12(int slot,
                             CUdeviceptr dstY, size_t dstPitchY,
                             CUdeviceptr dstUV, size_t dstPitchUV,
                             unsigned int width, unsigned int height);
+
+    bool copyGlTexturesToNv12(int slotY, int slotUV,
+                              CUdeviceptr dstY, size_t dstPitchY,
+                              CUdeviceptr dstUV, size_t dstPitchUV,
+                              unsigned int width, unsigned int height);
 
     void syncStream();
 
@@ -95,12 +107,14 @@ private:
     bool m_symbolsLoaded = false;
     bool m_initialized = false;
     bool m_ownsContext = false;
+    bool m_textureInterop = false;
 
     HMODULE m_nvcuda = nullptr;
     CUcontext m_ctx = nullptr;
     CUstream m_stream = nullptr;
 
     std::vector<CUgraphicsResource> m_resources;
+    std::vector<CUgraphicsResource> m_texResources;
 };
 
 }

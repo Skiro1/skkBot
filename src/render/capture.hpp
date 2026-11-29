@@ -11,6 +11,7 @@ struct GrabResult {
     const uint8_t* data = nullptr;
     int slot = -1;
     bool preCopied = false;
+    bool cudaTextureDirect = false;
     int64_t pts = -1;
 };
 
@@ -40,7 +41,11 @@ class FboCapture {
 
     void setCudaMode(bool enabled) { m_cudaMode = enabled; }
     bool isCudaMode() const { return m_cudaMode; }
+    void setCudaTextureDirect(bool enabled) { m_cudaTextureDirect = enabled; }
+    bool isCudaTextureDirect() const { return m_cudaTextureDirect; }
     unsigned pboId(int slot) const { return (slot >= 0 && slot < PBO_COUNT) ? m_pbo[slot] : 0; }
+    unsigned yTex() const { return m_yTex; }
+    unsigned uvTex() const { return m_uvTex; }
     static constexpr int pboCount() { return PBO_COUNT; }
 
     unsigned m_width = 0;
@@ -74,7 +79,7 @@ class FboCapture {
     int m_uFadeUV = -1;
     float m_fade = 1.0f;
 
-    static constexpr int PBO_COUNT = 10;
+    static constexpr int PBO_COUNT = 12;
     unsigned m_pbo[PBO_COUNT] = {};
     uintptr_t m_fence[PBO_COUNT] = {};
     int64_t m_pts[PBO_COUNT] = {};
@@ -88,6 +93,7 @@ class FboCapture {
     std::atomic<bool> m_syncBusy{false};
     unsigned m_syncBusySkips = 0;
     bool m_cudaMode = false;
+    bool m_cudaTextureDirect = false;
     bool m_heldInCuda[PBO_COUNT] = {};
 
     double m_visitMs = 0.0;

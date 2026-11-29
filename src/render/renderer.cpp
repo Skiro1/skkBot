@@ -506,6 +506,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
     bool isNvenc = (cname.find("nvenc") != std::string::npos);
 
     m_usingCudaZeroCopy = false;
+    m_usingCudaTextureDirect = false;
 #ifdef GEODE_IS_WINDOWS
     if (isNvenc && m_cudaZeroCopy) {
         if (loadFfHw(m_ffDir, s_ffHw)) {
@@ -524,11 +525,27 @@ bool Renderer::startEncoder(const std::string& outPath) {
                         AVHWDeviceContext* devCtx = reinterpret_cast<AVHWDeviceContext*>(m_hwDeviceCtx->data);
                         AVCUDADeviceContext* cudaDev = reinterpret_cast<AVCUDADeviceContext*>(devCtx->hwctx);
                         if (CudaInterop::get().initContext(cudaDev->cuda_ctx)) {
-                            bool regOk = true;
-                            for (int s = 0; s < mCapture.pboCount(); ++s) {
-                                if (!CudaInterop::get().registerGlBuffer(s, mCapture.pboId(s))) {
-                                    regOk = false;
-                                    break;
+                            bool regOk = false;
+                            bool texDirect = false;
+                            if (CudaInterop::get().hasTextureInterop()) {
+                                bool texOk = CudaInterop::get().registerGlTexture(0, mCapture.yTex()) &&
+                                             CudaInterop::get().registerGlTexture(1, mCapture.uvTex());
+                                if (texOk) {
+                                    regOk = true;
+                                    texDirect = true;
+                                    skkbot2::log::info("[RENDER] CUDA texture-direct interop registered (Y={}, UV={})",
+                                                       mCapture.yTex(), mCapture.uvTex());
+                                } else {
+                                    skkbot2::log::warn("[RENDER] CUDA texture registration failed, falling back to PBO interop");
+                                }
+                            }
+                            if (!regOk) {
+                                regOk = true;
+                                for (int s = 0; s < mCapture.pboCount(); ++s) {
+                                    if (!CudaInterop::get().registerGlBuffer(s, mCapture.pboId(s))) {
+                                        regOk = false;
+                                        break;
+                                    }
                                 }
                             }
                             if (regOk) {
@@ -536,10 +553,13 @@ bool Renderer::startEncoder(const std::string& outPath) {
                                     mCudaFrames[i] = m_ff.av_frame_alloc();
                                 }
                                 m_usingCudaZeroCopy = true;
+                                m_usingCudaTextureDirect = texDirect;
                                 mCapture.setCudaMode(true);
-                                skkbot2::log::info("[RENDER] CUDA Zero-Copy (GPU VRAM -> NVENC) initialized successfully!");
+                                mCapture.setCudaTextureDirect(texDirect);
+                                skkbot2::log::info("[RENDER] CUDA Zero-Copy (GPU VRAM -> NVENC) initialized ({})",
+                                                   texDirect ? "texture-direct, no PBO readback" : "PBO copy");
                             } else {
-                                skkbot2::log::warn("[RENDER] PBO registration with CUDA failed - falling back to PBO");
+                                skkbot2::log::warn("[RENDER] CUDA interop registration failed - falling back to CPU readback");
                                 CudaInterop::get().destroy();
                             }
                         }
@@ -590,6 +610,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
             bool gpuAny;
         };
         const NvencOpt attempts[] = {
+            { "p1",      true,  true },
             { "p4",      true,  true },
             { "medium",  true,  true },
             { "default", false, true },
@@ -611,6 +632,13 @@ bool Renderer::startEncoder(const std::string& outPath) {
             }
             if (attempts[att].gpuAny) {
                 m_ff.av_dict_set(&opts, "gpu", "any", 0);
+            }
+            if (att == 0) {
+                m_ff.av_dict_set(&opts, "rc-lookahead", "0", 0);
+                m_ff.av_dict_set(&opts, "bf", "0", 0);
+                m_ff.av_dict_set(&opts, "multipass", "disabled", 0);
+                m_ff.av_dict_set(&opts, "spatial-aq", "0", 0);
+                m_ff.av_dict_set(&opts, "temporal-aq", "0", 0);
             }
             clearLastFfLogMsg();
             ret = m_ff.avcodec_open2(mCtx, mCodec, &opts);
@@ -650,7 +678,9 @@ bool Renderer::startEncoder(const std::string& outPath) {
                 }
 #endif
                 mCapture.setCudaMode(false);
+                mCapture.setCudaTextureDirect(false);
                 m_usingCudaZeroCopy = false;
+                m_usingCudaTextureDirect = false;
             }
             m_ff.avcodec_free_context(&mCtx);
             mCtx = nullptr;
@@ -1689,6 +1719,14 @@ if (pl->m_musicPrepared) {
     mBatchDeliveredFull = 0;
     mBatchStopDrive = 0;
     mBatchStopDraw = 0;
+    mBatchStopRingFull = 0;
+    mBatchStopPaused = 0;
+    mBatchStopPending = 0;
+    mBatchStopWarmup = 0;
+    mBatchStopRewind = 0;
+    mBatchStopLevelDone = 0;
+    mBatchStopStall = 0;
+    mBatchStopOther = 0;
     m_grabMs = 0.0;
     m_grabN = 0;
     m_grabMaxMs = 0.0;
@@ -1697,20 +1735,23 @@ if (pl->m_musicPrepared) {
         v = 0.0;
     }
     m_lastStatsWall = 0.0;
+    m_lastStatsCaptured = 0;
     m_firstCaptureLogged = false;
     m_encCopyMs = 0.0;
     m_encSwsMs = 0.0;
     m_encSendMs = 0.0;
     m_encDrainMs = 0.0;
     m_encEagain = 0;
-    m_batchLimit = 3;
+    m_batchLimit = m_fastRender ? kBatchMax : 3;
     m_batchFullStreak = 0;
     m_batchShortStreak = 0;
     m_pauseLogged = false;
     mRecording.store(true);
     mCapturedFrames.store(0);
     mEncodedFrames.store(0);
+    disableVsyncForRender();
 
+    m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
     m_encThread = std::thread(&Renderer::encodeThreadMain, this);
 
     skkbot2::log::info("[RENDER] Started -> {} ({}x{}@{}fps, {} Mbps, {}{}{})",
@@ -1740,7 +1781,8 @@ bool Renderer::ringFull() {
 void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
 #ifdef GEODE_IS_WINDOWS
     if (m_usingCudaZeroCopy) {
-        if (frame.slot >= 0) {
+        const bool texDirect = m_usingCudaTextureDirect && frame.cudaTextureDirect;
+        if (frame.slot >= 0 || texDirect) {
             std::lock_guard lk(m_qMu);
             AVFrame* hwFrame = mCudaFrames[m_wr];
             if (!hwFrame) {
@@ -1749,13 +1791,24 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
             }
             int r = s_ffHw.hwframe_get_buffer(m_hwFramesCtx, hwFrame, 0);
             if (r >= 0) {
-                bool ok = CudaInterop::get().copyGlBufferToNv12(
-                    frame.slot,
-                    reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
-                    hwFrame->linesize[0],
-                    reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
-                    hwFrame->linesize[1],
-                    mWidth, mHeight);
+                bool ok = false;
+                if (texDirect) {
+                    ok = CudaInterop::get().copyGlTexturesToNv12(
+                        0, 1,
+                        reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
+                        hwFrame->linesize[0],
+                        reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
+                        hwFrame->linesize[1],
+                        mWidth, mHeight);
+                } else {
+                    ok = CudaInterop::get().copyGlBufferToNv12(
+                        frame.slot,
+                        reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
+                        hwFrame->linesize[0],
+                        reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
+                        hwFrame->linesize[1],
+                        mWidth, mHeight);
+                }
                 if (ok) {
                     m_ring[m_wr] = RingEntry{nullptr, frame.slot, false, hwFrame};
                     m_ringPts[m_wr] = pts;
@@ -1763,12 +1816,13 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
                     m_qCv.notify_one();
                     return;
                 } else {
-                    skkbot2::log::error("[RENDER] copyGlBufferToNv12 failed for slot {}", frame.slot);
-                    mCapture.releaseSlot(frame.slot);
+                    skkbot2::log::error("[RENDER] CUDA NV12 copy failed (texDirect={} slot={})",
+                                        texDirect, frame.slot);
+                    if (frame.slot >= 0) mCapture.releaseSlot(frame.slot);
                     m_ff.av_frame_unref(hwFrame);
                 }
             } else {
-                mCapture.releaseSlot(frame.slot);
+                if (frame.slot >= 0) mCapture.releaseSlot(frame.slot);
                 skkbot2::log::warn("[RENDER] hwframe_get_buffer failed: {}", r);
             }
         }
@@ -1788,6 +1842,7 @@ void Renderer::encodeThreadMain() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
     m_encRunning.store(true);
+    m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
     while (true) {
         RingEntry entry;
         int64_t pts = 0;
@@ -1811,6 +1866,7 @@ void Renderer::encodeThreadMain() {
             encodeOneFrame(entry.ptr, pts, entry.preCopied, entry.slot);
             m_qCv.notify_one();
         }
+        m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
 
         if (m_audioEnabled) {
             audioEncodePending();
@@ -1903,6 +1959,7 @@ void Renderer::drive(GJBaseGameLayer* layer,
 bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                              std::function<void(float)> stepOne) {
     if (!mRecording.load()) {
+        ++mBatchStopOther;
         return false;
     }
     StageTimer driveTimer(&m_stageMs[static_cast<int>(Stage::Drive)]);
@@ -1911,13 +1968,19 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
     const float simDt = 1.0f / static_cast<float>(mFps);
 
     if (ringFull() || !mCapture.hasFreeSlot()) {
-        if (!ringFull()) {
+        if (ringFull()) {
+            ++mBatchStopRingFull;
+        } else {
             ++mPboGateFrames;
         }
-        if (++mRingFullFrames > 60 * 30) {
+        const uint64_t hb = m_encHeartbeatMs.load(std::memory_order_acquire);
+        const uint64_t nowMs = static_cast<uint64_t>(nowS() * 1000.0);
+        const bool hbStale = hb != 0 && nowMs > hb && (nowMs - hb) > 15000;
+        if (hbStale || ++mRingFullFrames > 60 * 30) {
             skkbot2::log::error(
-                "[RENDER] encoder stalled: capture ring full for ~30s вЂ” "
-                "aborting render");
+                "[RENDER] encoder stalled: {} (ring full ~{}s, heartbeat stale={}ms) - aborting render",
+                hbStale ? "no encoder progress" : "capture ring full for ~30s",
+                mRingFullFrames / 60, hb != 0 ? (nowMs - hb) : 0);
             stop();
             return false;
         }
@@ -1927,20 +1990,34 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
 
     const double nowW = nowS();
     if (nowW - m_lastStatsWall >= 5.0) {
+        const double prevStatsWall = m_lastStatsWall;
         m_lastStatsWall = nowW;
         double wall = nowW - m_renderStartWall;
         double lvlT = pl->m_gameState.m_levelTime;
         double speed = wall > 0.0 ? lvlT / wall : 0.0;
+        const uint64_t capNow = mCapturedFrames.load();
+        const uint64_t hb = m_encHeartbeatMs.load(std::memory_order_acquire);
+        const uint64_t nowMs = static_cast<uint64_t>(nowS() * 1000.0);
+        const uint64_t hbAge = (hb != 0 && nowMs > hb) ? (nowMs - hb) : 0;
         skkbot2::log::info(
             "[RENDER] stats: wall={:.1f}s level={:.2f}s speed={:.2f}x "
             "ticks={} tickRate={:.0f}/s driveHz={:.0f} batch={} captured={} "
-            "encoded={} grabFails={} drops={} started={}",
+            "encoded={} grabFails={} drops={} started={} hbAge={}ms ringFull={}",
             wall, lvlT, speed, m_stepCount,
             wall > 0.0 ? m_stepCount / wall : 0.0,
             wall > 0.0 ? static_cast<double>(m_driveCalls) / wall : 0.0,
             m_batchLimit,
-            mCapturedFrames.load(), mEncodedFrames.load(), m_grabFailTotal,
-            m_pendingDrops, pl->m_started);
+            capNow, mEncodedFrames.load(), m_grabFailTotal,
+            m_pendingDrops, pl->m_started, hbAge, mRingFullFrames);
+        if (capNow == m_lastStatsCaptured && mRecording.load() && !pl->m_isPaused) {
+            skkbot2::log::warn(
+                "[RENDER] capture stalled: no captured frames for ~{:.0f}s "
+                "(captured={} encoded={} pending={} hbAge={}ms ringFull={} batchStopRingFull={} batchStopDrive={})",
+                (prevStatsWall > 0.0 ? (nowW - prevStatsWall) : 5.0), capNow, mEncodedFrames.load(),
+                m_pendingFrame ? 1 : 0, hbAge, mRingFullFrames,
+                mBatchStopRingFull, mBatchStopDrive);
+        }
+        m_lastStatsCaptured = capNow;
         skkbot2::log::info(
             "[RENDER] clock: ticks/frame {}..{} (ideal {:.2f}) asked={} "
             "done={} mismatch={} zero={} capHits={} drops={}",
@@ -1963,10 +2040,12 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
     bool levelDone = pl->m_hasCompletedLevel;
     if (levelDone) {
         if (mTrailerRemain <= 0.0) {
+            ++mBatchStopLevelDone;
             stop();
             return false;
         }
         if (m_pendingFrame) {
+            ++mBatchStopPending;
             return false;
         }
         mLastPts++;
@@ -1990,6 +2069,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         }
         m_pendingFrame = false;
         m_pendingFadeOut = 1.0f;
+        ++mBatchStopPaused;
         return false;
     }
     if (mLastPts < 0 && pl->m_gameState.m_levelTime <= 0.0) {
@@ -2004,9 +2084,11 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         mLastFramed = 0;
         stepOne(simDt);
         m_stepCount++;
+        ++mBatchStopWarmup;
         return false;
     }
     if (m_pendingFrame) {
+        ++mBatchStopPending;
         return false;
     }
     {
@@ -2019,6 +2101,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
             skkbot2::log::error(
                 "[RENDER] player never reached the end after the macro "
                 "finished (died before the finish line?) вЂ” stopping");
+            ++mBatchStopLevelDone;
             stop();
             return false;
         }
@@ -2033,6 +2116,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                 "sitting in a pause forever. Start a new render after the "
                 "restart.",
                 mLastFramed, f);
+            ++mBatchStopRewind;
             stop();
             return false;
         }
@@ -2041,6 +2125,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                            "continues",
                            mLastFramed, f);
         mLastFramed = f;
+        ++mBatchStopRewind;
         return false;
     }
     mLastFramed = f;
@@ -2108,6 +2193,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                 "(f={} asked={} levelTime={:.6f}) вЂ” bailing out",
                 mClockStallFrames, f, ticksThisFrame,
                 pl->m_gameState.m_levelTime);
+            ++mBatchStopStall;
             return false;
         }
         return false;
@@ -2324,7 +2410,9 @@ void Renderer::stop() {
     if (m_usingCudaZeroCopy) {
         CudaInterop::get().destroy();
         mCapture.setCudaMode(false);
+        mCapture.setCudaTextureDirect(false);
         m_usingCudaZeroCopy = false;
+        m_usingCudaTextureDirect = false;
         skkbot2::log::info("[RENDER] CUDA Zero-Copy resources destroyed");
     }
 #ifdef GEODE_IS_WINDOWS
@@ -2368,6 +2456,13 @@ void Renderer::stop() {
             ? (std::string(" audio=") + std::to_string(m_audioPackets) +
                "pk (" + m_audioCodecUsed + ")")
             : std::string(" audio=off"));
+    skkbot2::log::info(
+        "[RENDER] batch stops: drive={} ringFull={} pboGate={} paused={} "
+        "pending={} warmup={} rewind={} levelDone={} stall={} other={} "
+        "draw={}",
+        mBatchStopDrive, mBatchStopRingFull, mPboGateFrames, mBatchStopPaused,
+        mBatchStopPending, mBatchStopWarmup, mBatchStopRewind,
+        mBatchStopLevelDone, mBatchStopStall, mBatchStopOther, mBatchStopDraw);
     const double frames =
         mCapturedFrames.load() > 0 ? static_cast<double>(mCapturedFrames.load()) : 1.0;
     const double frameMs = wall * 1e3 / frames;
@@ -2459,6 +2554,7 @@ void Renderer::stop() {
     }
 
     restoreView();
+    restoreVsyncAfterRender();
     skkbot2::log::info("[RENDER] view restored {}x{}", m_windowW, m_windowH);
 }
 

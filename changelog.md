@@ -1,3 +1,17 @@
+# v0.1.62 (2026-11-29)
+Render throughput and stability update: faster CUDA/NVENC capture path, render stall diagnostics, and trajectory-sim safety hardening.
+
+## Improvements
+- **Improved render throughput (CUDA/NVENC)**: CUDA texture-direct NV12 capture path (skip PBO readback when available), VSync disabled during active render, batch/pool headroom tuning, and Fast Render present throttling/message pumping.
+- **Improved NVENC throughput settings**: NVENC first attempt uses `p1` + CBR with explicit low-overhead flags (`rc-lookahead=0`, `bf=0`, `multipass=disabled`, AQ off); unsafe `tune=ll/zerolatency` umbrella removed after stall testing. A/B tests kept `p1+CBR` as best on measured 4K60 case.
+- **Render diagnostics**: batch stop-reason breakdown, encoder heartbeat/stall diagnostics, and capture-stall warnings for easier log-based A/B and freeze analysis.
+
+## Fixes
+- **Fixed render encoder stall handling**: render aborts faster with clearer diagnostics when encoder stops making progress while capture ring is full.
+- **Hardened trajectory simulation safety**: trajectory sim runs on real PlayLayer with GDH-style collision pass only over safe object classes; trigger/pickup/activation side effects are suppressed during simulation.
+
+---
+
 # v0.1.61 (2026-11-29)
 Hotfix: practice checkpoint RNG restore for random-trigger levels (SKK/SKC).
 

@@ -19,6 +19,7 @@
 #include "logger/logger.hpp"
 
 #include "skkBot.hpp"
+#include "skc/skc_bot.hpp"
 #include "trajectory.hpp"
 
 #include <algorithm>
@@ -685,28 +686,7 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
 
 class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (skk::trajectory::g_simulating) {
-            auto* pl = PlayLayer::get();
-            if (pl && player != pl->m_player1 && player != pl->m_player2) {
-                if (object) {
-                    auto const t = object->m_objectType;
-                    if (t == GameObjectType::YellowJumpPad || t == GameObjectType::PinkJumpPad ||
-                        t == GameObjectType::GravityPad || t == GameObjectType::RedJumpPad ||
-                        t == GameObjectType::SpiderPad ||
-                        t == GameObjectType::YellowJumpRing || t == GameObjectType::PinkJumpRing ||
-                        t == GameObjectType::GravityRing || t == GameObjectType::GreenRing ||
-                        t == GameObjectType::DropRing || t == GameObjectType::RedJumpRing ||
-                        t == GameObjectType::CustomRing || t == GameObjectType::DashRing ||
-                        t == GameObjectType::GravityDashRing || t == GameObjectType::SpiderOrb ||
-                        t == GameObjectType::TeleportOrb || t == GameObjectType::TeleportPortal ||
-                        t == GameObjectType::InverseGravityPortal || t == GameObjectType::NormalGravityPortal ||
-                        t == GameObjectType::GravityTogglePortal) {
-                        return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
-                    }
-                }
-            }
-            return false;
-        }
+        if (skk::trajectory::g_simulating) return false;
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
@@ -722,7 +702,53 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
         }
 
         if (skk::trajectory::g_settings.noCollisions) return;
-        GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);
+        if (!player || !objects || objectCount <= 0) return;
+
+        auto addCollisionObject = [](GameObject* obj, std::vector<GameObject*>& vec, int& count, int& index) {
+            if (count < index) {
+                vec.at(count) = obj;
+            } else {
+                vec.push_back(obj);
+                index++;
+            }
+            count++;
+        };
+
+        const cocos2d::CCRect playerRect = player->getObjectRect();
+        for (int i = 0; i < objectCount; ++i) {
+            GameObject* object = objects->at(i);
+            if (!object || object->m_isGroupDisabled || object->m_isDisabled || object == m_anticheatSpike) {
+                continue;
+            }
+
+            const auto type = object->m_objectType;
+            if (type == GameObjectType::Solid || type == GameObjectType::Breakable) {
+                addCollisionObject(object, m_solidCollisionObjects, m_solidCollisionObjectsCount, m_solidCollisionObjectsIndex);
+                continue;
+            }
+            if (type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard) {
+                addCollisionObject(object, m_hazardCollisionObjects, m_hazardCollisionObjectsCount, m_hazardCollisionObjectsIndex);
+                continue;
+            }
+            if (type == GameObjectType::Slope) {
+                const cocos2d::CCRect slopeRect = object->getObjectRect(2.0f, 2.0f);
+                if (!playerRect.intersectsRect(slopeRect)) continue;
+
+                const bool needsFix = !m_levelSettings->m_fixRadiusCollision || object->m_objectRadius <= 0.0;
+                if (object->m_shouldUseOuterOb && needsFix) {
+                    OBB2D* box = object->getOrientedBox();
+                    player->updateOrientedBox();
+                    OBB2D* playerBox = static_cast<GameObject*>(player)->getOrientedBox();
+                    if (!box->overlaps1Way(playerBox)) continue;
+                }
+
+                if (!player->m_isSideways) {
+                    player->collidedWithSlopeInternal(dt, object, false);
+                } else {
+                    player->handleRotatedCollisionInternal(dt, object, {0.0f, 0.0f, 0.0f, 0.0f}, false, false, true);
+                }
+            }
+        }
     }
 
     void flipGravity(PlayerObject* object, bool flip, bool noEffects) {

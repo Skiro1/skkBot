@@ -175,7 +175,7 @@ private:
 
     void storeWindowFbSize(float fbW, float fbH);
 
-    static constexpr size_t RING_SIZE = 10;
+    static constexpr size_t RING_SIZE = 12;
 
     static constexpr int kStopTailWaitSeconds = 8;
 
@@ -206,13 +206,21 @@ private:
     uint64_t mBatchDeliveredFull = 0;
     uint64_t mBatchStopDrive = 0;
     uint64_t mBatchStopDraw = 0;
+    uint64_t mBatchStopRingFull = 0;
+    uint64_t mBatchStopPaused = 0;
+    uint64_t mBatchStopPending = 0;
+    uint64_t mBatchStopWarmup = 0;
+    uint64_t mBatchStopRewind = 0;
+    uint64_t mBatchStopLevelDone = 0;
+    uint64_t mBatchStopStall = 0;
+    uint64_t mBatchStopOther = 0;
 
     bool m_pendingFrame = false;
     int64_t m_pendingPts = -1;
     float m_pendingFadeOut = 1.0f;
 
     int m_batchLimit = 3;
-    static constexpr int kBatchMax = 8;
+    static constexpr int kBatchMax = 10;
     int m_batchFullStreak = 0;
     int m_batchShortStreak = 0;
     static constexpr int kGrowStreak = 2;
@@ -238,6 +246,7 @@ private:
     double m_grabMaxMs = 0.0;
     uint64_t m_grabMaxPts = 0;
     double m_lastStatsWall = 0.0;
+    uint64_t m_lastStatsCaptured = 0;
     bool m_firstCaptureLogged = false;
     bool m_pauseLogged = false;
     int m_diagLogged = 0;
@@ -314,6 +323,7 @@ private:
     bool m_qClosed = false;
     std::thread m_encThread;
     std::atomic<bool> m_encRunning{false};
+    std::atomic<uint64_t> m_encHeartbeatMs{0};
 
     const AVCodec* mCodec = nullptr;
     AVCodecContext* mCtx = nullptr;
@@ -325,6 +335,7 @@ private:
 
     bool m_cudaZeroCopy = false;
     bool m_usingCudaZeroCopy = false;
+    bool m_usingCudaTextureDirect = false;
     bool m_fastRender = false;
     AVBufferRef* m_hwDeviceCtx = nullptr;
     AVBufferRef* m_hwFramesCtx = nullptr;

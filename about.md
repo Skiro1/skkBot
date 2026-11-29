@@ -29,6 +29,7 @@ that replaces the cocos frontend of the old skkBot.
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
   **CUDA Zero-Copy Direct Interop** (zero-overhead VRAM -> NVENC transfer), **Fast Render mode**
   (uncapped FPS, up to 1.28x realtime on 4K 130 Mbps),
+  improved NVENC throughput and render stall diagnostics,
   full encoder list (libx264, libx265, NVENC, AMF, QSV, AV1, VP9/VP8, MPEG-4, ProRes,
   MJPEG, ...), presets 144p–8K, 1–240 FPS, bitrate 5–300 Mbps, video + audio fade in/out,
   speedhack during render, live render monitor; audio AAC/MP3/Opus/Vorbis/

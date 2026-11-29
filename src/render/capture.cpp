@@ -162,6 +162,7 @@ bool FboCapture::init(unsigned width, unsigned height) {
     m_height = height;
     m_nv12Size = static_cast<size_t>(width) * height * 3 / 2;
     m_fade = 1.0f;
+    m_cudaTextureDirect = false;
     m_visitMs = 0.0;
     m_visitN = 0;
 
@@ -350,26 +351,29 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
 }
 
 void FboCapture::issueReadback(int64_t pts) {
+    const bool texDirect = m_cudaTextureDirect;
     int slot = -1;
-    if (!pickIssueSlot(&slot)) {
-        static uint64_t s_noSlot = 0;
-        if (++s_noSlot <= 3 || (s_noSlot % 100) == 0) {
-            skkbot2::log::warn("[RENDER] no free PBO slot (#{}) - frame skipped",
-                               s_noSlot);
+    if (!texDirect) {
+        if (!pickIssueSlot(&slot)) {
+            static uint64_t s_noSlot = 0;
+            if (++s_noSlot <= 3 || (s_noSlot % 100) == 0) {
+                skkbot2::log::warn("[RENDER] no free PBO slot (#{}) - frame skipped",
+                                   s_noSlot);
+            }
+            return;
         }
-        return;
     }
 
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-    GLint prevReadFbo = 0;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFbo);
     GLint prevViewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, prevViewport);
 
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_pbo[slot]);
-    m_pts[slot] = pts;
-    m_seq[slot] = m_issued;
+    if (!texDirect) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, m_pbo[slot]);
+        m_pts[slot] = pts;
+        m_seq[slot] = m_issued;
+    }
 
     renderSceneInto(m_width, m_height, m_sceneFbo);
     m_visitMs += g_lastVisitMs;
@@ -416,31 +420,35 @@ void FboCapture::issueReadback(int64_t pts) {
     glBindVertexArray(0);
     logGLErr("passUV draw");
 
-    const size_t yBytes = static_cast<size_t>(m_width) * m_height;
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
-    glReadPixels(0, 0, static_cast<GLsizei>(m_width),
-                 static_cast<GLsizei>(m_height), GL_RED, GL_UNSIGNED_BYTE, 0);
-    logGLErr("readPixels Y");
-    glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
-    glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2),
-                 static_cast<GLsizei>(m_height / 2), GL_RG, GL_UNSIGNED_BYTE,
-                 reinterpret_cast<void*>(yBytes));
-    logGLErr("readPixels UV");
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    if (!texDirect) {
+        const size_t yBytes = static_cast<size_t>(m_width) * m_height;
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+        glReadPixels(0, 0, static_cast<GLsizei>(m_width),
+                     static_cast<GLsizei>(m_height), GL_RED, GL_UNSIGNED_BYTE, 0);
+        logGLErr("readPixels Y");
+        glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+        glReadPixels(0, 0, static_cast<GLsizei>(m_width / 2),
+                     static_cast<GLsizei>(m_height / 2), GL_RG, GL_UNSIGNED_BYTE,
+                     reinterpret_cast<void*>(yBytes));
+        logGLErr("readPixels UV");
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
-    m_fence[slot] =
-        reinterpret_cast<uintptr_t>(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
-    if (!m_fence[slot]) {
-        GLenum e = glGetError();
-        skkbot2::log::error("[RENDER] glFenceSync failed: {:#x}", static_cast<unsigned>(e));
+        m_fence[slot] =
+            reinterpret_cast<uintptr_t>(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+        if (!m_fence[slot]) {
+            GLenum e = glGetError();
+            skkbot2::log::error("[RENDER] glFenceSync failed: {:#x}", static_cast<unsigned>(e));
+        }
+        m_issued++;
+
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    } else {
+        m_issued++;
     }
-    m_issued++;
-
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevReadFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFbo);
     glViewport(prevViewport[0], prevViewport[1],
                static_cast<GLsizei>(prevViewport[2]),
                static_cast<GLsizei>(prevViewport[3]));
@@ -456,8 +464,6 @@ void FboCapture::issueReadback(int64_t pts) {
 void FboCapture::syncReadback(uint8_t* dst) {
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
-    GLint prevReadFbo = 0;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFbo);
     GLint prevViewport[4];
     glGetIntegerv(GL_VIEWPORT, prevViewport);
 
@@ -474,7 +480,7 @@ void FboCapture::syncReadback(uint8_t* dst) {
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
 
     glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevReadFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFbo);
     glViewport(prevViewport[0], prevViewport[1],
                static_cast<GLsizei>(prevViewport[2]),
                static_cast<GLsizei>(prevViewport[3]));
@@ -574,6 +580,9 @@ bool FboCapture::pickHarvestSlot(int* slot) const {
 }
 
 bool FboCapture::hasFreeSlot() const {
+    if (m_cudaTextureDirect) {
+        return true;
+    }
     for (int s = 0; s < PBO_COUNT; s++) {
         if (m_mapped[s] == nullptr && m_fence[s] == 0 && !m_heldInCuda[s]) {
             return true;
@@ -624,7 +633,22 @@ void FboCapture::unmapReturnedSlots() {
 }
 
 bool FboCapture::grab(int64_t pts, GrabResult* out) {
-    if (!out || !m_pbo[0]) {
+    if (!out) {
+        return false;
+    }
+    if (m_cudaTextureDirect) {
+        if (!m_sceneFbo || !m_yTex || !m_uvTex) {
+            return false;
+        }
+        issueReadback(pts);
+        out->data = nullptr;
+        out->slot = -1;
+        out->preCopied = false;
+        out->cudaTextureDirect = true;
+        out->pts = pts;
+        return true;
+    }
+    if (!m_pbo[0]) {
         return false;
     }
     unmapReturnedSlots();

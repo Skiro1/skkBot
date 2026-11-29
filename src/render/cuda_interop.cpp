@@ -26,8 +26,10 @@ typedef CUresult (CUDAAPI *PFN_cuCtxPushCurrent)(CUcontext ctx);
 typedef CUresult (CUDAAPI *PFN_cuCtxPopCurrent)(CUcontext *pctx);
 typedef CUresult (CUDAAPI *PFN_cuCtxGetCurrent)(CUcontext *pctx);
 typedef CUresult (CUDAAPI *PFN_cuGraphicsGLRegisterBuffer)(CUgraphicsResource *pCudaResource, unsigned int buffer, unsigned int Flags);
+typedef CUresult (CUDAAPI *PFN_cuGraphicsGLRegisterImage)(CUgraphicsResource *pCudaResource, unsigned int image, unsigned int target, unsigned int Flags);
 typedef CUresult (CUDAAPI *PFN_cuGraphicsMapResources)(unsigned int count, CUgraphicsResource *resources, CUstream hStream);
 typedef CUresult (CUDAAPI *PFN_cuGraphicsResourceGetMappedPointer)(CUdeviceptr *pDevPtr, size_t *pSize, CUgraphicsResource resource);
+typedef CUresult (CUDAAPI *PFN_cuGraphicsSubResourceGetMappedArray)(CUarray *pArray, CUgraphicsResource resource, unsigned int arrayIndex, unsigned int mipLevel);
 typedef CUresult (CUDAAPI *PFN_cuGraphicsUnmapResources)(unsigned int count, CUgraphicsResource *resources, CUstream hStream);
 typedef CUresult (CUDAAPI *PFN_cuGraphicsUnregisterResource)(CUgraphicsResource resource);
 typedef CUresult (CUDAAPI *PFN_cuMemcpy2DAsync)(const CUDA_MEMCPY2D *pCopy, CUstream hStream);
@@ -46,8 +48,10 @@ struct CudaDriverFns {
     PFN_cuCtxPopCurrent cuCtxPopCurrent = nullptr;
     PFN_cuCtxGetCurrent cuCtxGetCurrent = nullptr;
     PFN_cuGraphicsGLRegisterBuffer cuGraphicsGLRegisterBuffer = nullptr;
+    PFN_cuGraphicsGLRegisterImage cuGraphicsGLRegisterImage = nullptr;
     PFN_cuGraphicsMapResources cuGraphicsMapResources = nullptr;
     PFN_cuGraphicsResourceGetMappedPointer cuGraphicsResourceGetMappedPointer = nullptr;
+    PFN_cuGraphicsSubResourceGetMappedArray cuGraphicsSubResourceGetMappedArray = nullptr;
     PFN_cuGraphicsUnmapResources cuGraphicsUnmapResources = nullptr;
     PFN_cuGraphicsUnregisterResource cuGraphicsUnregisterResource = nullptr;
     PFN_cuMemcpy2DAsync cuMemcpy2DAsync = nullptr;
@@ -104,8 +108,10 @@ bool CudaInterop::loadSymbols() {
     s_cuda.cuCtxPopCurrent = reinterpret_cast<PFN_cuCtxPopCurrent>(getProc("cuCtxPopCurrent_v2", "cuCtxPopCurrent"));
     s_cuda.cuCtxGetCurrent = reinterpret_cast<PFN_cuCtxGetCurrent>(getProc("cuCtxGetCurrent"));
     s_cuda.cuGraphicsGLRegisterBuffer = reinterpret_cast<PFN_cuGraphicsGLRegisterBuffer>(getProc("cuGraphicsGLRegisterBuffer"));
+    s_cuda.cuGraphicsGLRegisterImage = reinterpret_cast<PFN_cuGraphicsGLRegisterImage>(getProc("cuGraphicsGLRegisterImage"));
     s_cuda.cuGraphicsMapResources = reinterpret_cast<PFN_cuGraphicsMapResources>(getProc("cuGraphicsMapResources"));
     s_cuda.cuGraphicsResourceGetMappedPointer = reinterpret_cast<PFN_cuGraphicsResourceGetMappedPointer>(getProc("cuGraphicsResourceGetMappedPointer_v2", "cuGraphicsResourceGetMappedPointer"));
+    s_cuda.cuGraphicsSubResourceGetMappedArray = reinterpret_cast<PFN_cuGraphicsSubResourceGetMappedArray>(getProc("cuGraphicsSubResourceGetMappedArray"));
     s_cuda.cuGraphicsUnmapResources = reinterpret_cast<PFN_cuGraphicsUnmapResources>(getProc("cuGraphicsUnmapResources"));
     s_cuda.cuGraphicsUnregisterResource = reinterpret_cast<PFN_cuGraphicsUnregisterResource>(getProc("cuGraphicsUnregisterResource"));
     s_cuda.cuMemcpy2DAsync = reinterpret_cast<PFN_cuMemcpy2DAsync>(getProc("cuMemcpy2DAsync_v2", "cuMemcpy2DAsync"));
@@ -133,8 +139,11 @@ bool CudaInterop::loadSymbols() {
         return false;
     }
 
+    m_textureInterop = s_cuda.cuGraphicsGLRegisterImage &&
+                        s_cuda.cuGraphicsSubResourceGetMappedArray;
     m_symbolsLoaded = true;
-    skkbot2::log::info("[CUDA] Driver symbols successfully loaded and initialized");
+    skkbot2::log::info("[CUDA] Driver symbols loaded (textureInterop={})",
+                       m_textureInterop ? "yes" : "no");
     return true;
 }
 
@@ -229,11 +238,58 @@ void CudaInterop::unregisterGlBuffer(int slot) {
     }
 }
 
+bool CudaInterop::registerGlTexture(int slot, unsigned int glTexId) {
+    if (!m_initialized || glTexId == 0 || !m_textureInterop) {
+        return false;
+    }
+    if (!wglGetCurrentContext()) {
+        skkbot2::log::error("[CUDA] registerGlTexture: No active OpenGL context on current thread!");
+        return false;
+    }
+    if (slot >= static_cast<int>(m_texResources.size())) {
+        m_texResources.resize(slot + 1, nullptr);
+    }
+    if (m_texResources[slot]) {
+        unregisterGlTexture(slot);
+    }
+    s_cuda.cuCtxPushCurrent(m_ctx);
+    CUgraphicsResource res = nullptr;
+    CUresult r = s_cuda.cuGraphicsGLRegisterImage(&res, glTexId, 0x0DE1u, 1u);
+    CUcontext dummy = nullptr;
+    s_cuda.cuCtxPopCurrent(&dummy);
+    if (r != CUDA_SUCCESS) {
+        skkbot2::log::error("[CUDA] cuGraphicsGLRegisterImage(slot={}, tex={}) failed: {} ({})",
+                            slot, glTexId, cudaErrStr(r), r);
+        return false;
+    }
+    m_texResources[slot] = res;
+    return true;
+}
+
+void CudaInterop::unregisterGlTexture(int slot) {
+    if (slot < 0 || slot >= static_cast<int>(m_texResources.size())) {
+        return;
+    }
+    if (m_texResources[slot]) {
+        if (wglGetCurrentContext() && m_ctx) {
+            s_cuda.cuCtxPushCurrent(m_ctx);
+            s_cuda.cuGraphicsUnregisterResource(m_texResources[slot]);
+            CUcontext dummy = nullptr;
+            s_cuda.cuCtxPopCurrent(&dummy);
+        }
+        m_texResources[slot] = nullptr;
+    }
+}
+
 void CudaInterop::unregisterAll() {
     for (size_t s = 0; s < m_resources.size(); ++s) {
         unregisterGlBuffer(static_cast<int>(s));
     }
     m_resources.clear();
+    for (size_t s = 0; s < m_texResources.size(); ++s) {
+        unregisterGlTexture(static_cast<int>(s));
+    }
+    m_texResources.clear();
 }
 
 bool CudaInterop::copyGlBufferToNv12(int slot,
@@ -326,6 +382,74 @@ bool CudaInterop::copyGlBufferToNv12(int slot,
         s_cuda.cuCtxPopCurrent(&dummy);
     }
     return true;
+}
+
+bool CudaInterop::copyGlTexturesToNv12(int slotY, int slotUV,
+                                       CUdeviceptr dstY, size_t dstPitchY,
+                                       CUdeviceptr dstUV, size_t dstPitchUV,
+                                       unsigned int width, unsigned int height) {
+    if (!m_initialized || !m_textureInterop) return false;
+    if (slotY < 0 || slotY >= static_cast<int>(m_texResources.size()) || !m_texResources[slotY]) return false;
+    if (slotUV < 0 || slotUV >= static_cast<int>(m_texResources.size()) || !m_texResources[slotUV]) return false;
+    if (!wglGetCurrentContext()) {
+        skkbot2::log::error("[CUDA] copyGlTexturesToNv12: No active OpenGL context on calling thread!");
+        return false;
+    }
+
+    CUcontext cur = nullptr;
+    if (s_cuda.cuCtxGetCurrent) s_cuda.cuCtxGetCurrent(&cur);
+    const bool needPush = (cur != m_ctx);
+    if (needPush) s_cuda.cuCtxPushCurrent(m_ctx);
+
+    CUgraphicsResource resArr[2] = { m_texResources[slotY], m_texResources[slotUV] };
+    CUresult r = s_cuda.cuGraphicsMapResources(2, resArr, m_stream);
+    if (r != CUDA_SUCCESS) {
+        if (needPush) { CUcontext d = nullptr; s_cuda.cuCtxPopCurrent(&d); }
+        skkbot2::log::error("[CUDA] cuGraphicsMapResources(textures) failed: {} ({})", cudaErrStr(r), r);
+        return false;
+    }
+
+    CUarray arrY = nullptr;
+    CUarray arrUV = nullptr;
+    r = s_cuda.cuGraphicsSubResourceGetMappedArray(&arrY, resArr[0], 0, 0);
+    CUresult r2 = s_cuda.cuGraphicsSubResourceGetMappedArray(&arrUV, resArr[1], 0, 0);
+    if (r != CUDA_SUCCESS || r2 != CUDA_SUCCESS || !arrY || !arrUV) {
+        s_cuda.cuGraphicsUnmapResources(2, resArr, m_stream);
+        if (needPush) { CUcontext d = nullptr; s_cuda.cuCtxPopCurrent(&d); }
+        skkbot2::log::error("[CUDA] cuGraphicsSubResourceGetMappedArray failed: y={}({}) uv={}({})",
+                            cudaErrStr(r), r, cudaErrStr(r2), r2);
+        return false;
+    }
+
+    CUDA_MEMCPY2D cpyY = {};
+    cpyY.srcMemoryType = CU_MEMORYTYPE_ARRAY;
+    cpyY.srcArray = arrY;
+    cpyY.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+    cpyY.dstDevice = dstY;
+    cpyY.dstPitch = dstPitchY;
+    cpyY.WidthInBytes = width;
+    cpyY.Height = height;
+    r = s_cuda.cuMemcpy2DAsync(&cpyY, m_stream);
+    if (r != CUDA_SUCCESS) {
+        skkbot2::log::error("[CUDA] cuMemcpy2DAsync(tex Y) failed: {} ({})", cudaErrStr(r), r);
+    }
+
+    CUDA_MEMCPY2D cpyUV = {};
+    cpyUV.srcMemoryType = CU_MEMORYTYPE_ARRAY;
+    cpyUV.srcArray = arrUV;
+    cpyUV.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+    cpyUV.dstDevice = dstUV;
+    cpyUV.dstPitch = dstPitchUV;
+    cpyUV.WidthInBytes = width;
+    cpyUV.Height = height / 2;
+    r2 = s_cuda.cuMemcpy2DAsync(&cpyUV, m_stream);
+    if (r2 != CUDA_SUCCESS) {
+        skkbot2::log::error("[CUDA] cuMemcpy2DAsync(tex UV) failed: {} ({})", cudaErrStr(r2), r2);
+    }
+
+    s_cuda.cuGraphicsUnmapResources(2, resArr, m_stream);
+    if (needPush) { CUcontext d = nullptr; s_cuda.cuCtxPopCurrent(&d); }
+    return (r == CUDA_SUCCESS && r2 == CUDA_SUCCESS);
 }
 
 void CudaInterop::syncStream() {

@@ -32,8 +32,8 @@ renderer using bundled FFmpeg — no extra downloads needed.
   RNG, supports playback from mid-level (Recording & Playback)
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
   **CUDA Zero-Copy Direct Interop** (zero-overhead VRAM -> NVENC transfer), **Fast Render mode**
-  (uncapped FPS, up to 1.28x realtime on 4K 130 Mbps), the codec
-  list shows every video encoder available in the build (NVENC, AMF, QSV, libx264,
+  (uncapped FPS, up to 1.28x realtime on 4K 130 Mbps), improved NVENC throughput and render stall diagnostics,
+  the codec list shows every video encoder available in the build (NVENC, AMF, QSV, libx264,
   libx265, AV1, VP9/VP8, MPEG-4, ProRes, MJPEG, ...); resolution presets (720p–8K),
   1–240 FPS, bitrate 5–300 Mbps, fade in/out (video + audio), speedhack during render,
   and a **live render monitor** (hear the render mix in real time while it renders).

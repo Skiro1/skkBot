@@ -16,6 +16,11 @@
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
+#ifdef GEODE_IS_WINDOWS
+#  define WIN32_LEAN_AND_MEAN
+#  include <Windows.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -208,13 +213,31 @@ class $modify(CCDirector) {
         });
         renderer.drawPreview();
         const double viewT0 = skkbot2::render::Renderer::nowWall();
-        renderer.useWindowViewForUi();
-        renderer.noteStage(skkbot2::render::Renderer::nowWall() - viewT0,
-                           skkbot2::render::Renderer::Stage::ViewUi);
-        const double swapT0 = skkbot2::render::Renderer::nowWall();
-        this->m_pobOpenGLView->swapBuffers();
-        renderer.noteStage(skkbot2::render::Renderer::nowWall() - swapT0,
-                           skkbot2::render::Renderer::Stage::Swap);
+        static double s_lastFastSwap = 0.0;
+        bool doSwap = true;
+        if (renderer.isFastRender()) {
+            doSwap = (viewT0 - s_lastFastSwap) >= 0.25;
+        }
+        if (doSwap) {
+            renderer.useWindowViewForUi();
+            renderer.noteStage(skkbot2::render::Renderer::nowWall() - viewT0,
+                               skkbot2::render::Renderer::Stage::ViewUi);
+            const double swapT0 = skkbot2::render::Renderer::nowWall();
+            this->m_pobOpenGLView->swapBuffers();
+            renderer.noteStage(skkbot2::render::Renderer::nowWall() - swapT0,
+                               skkbot2::render::Renderer::Stage::Swap);
+            s_lastFastSwap = viewT0;
+        } else {
+            renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::ViewUi);
+            renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::Swap);
+#ifdef GEODE_IS_WINDOWS
+            MSG msg;
+            while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessage(&msg);
+            }
+#endif
+        }
         renderer.noteStage(skkbot2::render::Renderer::nowWall() - frameT0,
                            skkbot2::render::Renderer::Stage::Frame);
     }
