@@ -846,11 +846,13 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 uint32_t seedSalt = (engine->activeSk && engine->activeSk->rngSeed != 0)
                     ? engine->activeSk->rngSeed : engine->rngSeedVal;
                 skk::applyRngBoundaryReseed(boundary.primary, boundary.teleport,
-                                           seedSalt, boundary.progress);
+                                           seedSalt, boundary.progress,
+                                           boundary.advRandStates);
                 skk::shakeStateSet(boundary.shake);
-                skkbot2::log::info("rng boundary applied: tick={} progress={} live(0x{:X},0x{:X}) shake=0x{:X} advBase={}",
+                skkbot2::log::info("rng boundary applied: tick={} progress={} live(0x{:X},0x{:X}) shake=0x{:X} advStates={} advBase={}",
                     boundary.tick, boundary.progress,
                     boundary.primary, boundary.teleport, boundary.shake,
+                    boundary.advRandStates.size(),
                     skk::advRandomBase(seedSalt, boundary.progress));
                 ++engine->nextBoundaryIndex;
             }

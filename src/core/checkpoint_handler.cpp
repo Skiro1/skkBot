@@ -2,6 +2,7 @@
 #include "core/full_player_checkpoint.hpp"
 #include "core/game_object_physics_snapshot.hpp"
 #include "core/broken_object_tracker.hpp"
+#include "core/rng_lock.hpp"
 #include "hacks/autoclicker.hpp"
 #include "logger/logger.hpp"
 
@@ -481,6 +482,7 @@ CheckpointStateBundle CheckpointStateManager::capture(
         autoclicker->captureTimedPlayerState(true).userHolding,
         autoclicker->captureTimedPlayerState(true).timeUntilNextEdge
     };
+    checkpoint.advRandStates = skk::advRandomCapture();
 
     checkpoint.hasFullState = true;
 

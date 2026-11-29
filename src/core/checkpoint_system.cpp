@@ -241,6 +241,7 @@ void refreshRngState(bool isLevelStart) {
                 engine->pendingRngBoundary.progress = playLayer->m_gameState.m_currentProgress;
                 engine->pendingRngBoundary.primary = triple.primary;
                 engine->pendingRngBoundary.teleport = triple.teleport;
+                engine->pendingRngBoundary.advRandStates = skk::advRandomCapture();
             }
         }
     }
@@ -1974,17 +1975,22 @@ class $modify(MacroPlayLayer, PlayLayer) {
                 engine->pendingRngBoundary.progress = boundaryProgress;
                 engine->pendingRngBoundary.primary = it->second.rng.fastRandState;
                 engine->pendingRngBoundary.teleport = it->second.rng.teleportState;
-                const uint32_t advSeedSalt =
-                    (engine->activeSk && engine->activeSk->rngSeed != 0)
-                        ? engine->activeSk->rngSeed : engine->rngSeedVal;
-                skk::advRandomReseedAt(advSeedSalt, boundaryProgress);
-                skkbot2::log::debug("rng boundary: restore-latched triple (0x{:X},0x{:X}) advBase={} progress={}",
+                if (!it->second.advRandStates.empty()) {
+                    skk::advRandomRestore(it->second.advRandStates);
+                    engine->pendingRngBoundary.advRandStates = it->second.advRandStates;
+                } else {
+                    const uint32_t advSeedSalt =
+                        (engine->activeSk && engine->activeSk->rngSeed != 0)
+                            ? engine->activeSk->rngSeed : engine->rngSeedVal;
+                    skk::advRandomReseedAt(advSeedSalt, boundaryProgress);
+                    engine->pendingRngBoundary.advRandStates.clear();
+                }
+                skkbot2::log::debug("rng boundary: restore-latched triple (0x{:X},0x{:X}) advStates={} progress={}",
                     engine->pendingRngBoundary.primary,
                     engine->pendingRngBoundary.teleport,
-                    skk::advRandomBase(advSeedSalt, boundaryProgress),
+                    engine->pendingRngBoundary.advRandStates.size(),
                     boundaryProgress);
             }
-
             m_queuedButtons.clear();
             skkbot2::log::info("[CK] before PlayLayer::loadFromCheckpoint");
             logCheckpointRngPhase("capture-before-vanilla", it->second);
@@ -1999,6 +2005,9 @@ class $modify(MacroPlayLayer, PlayLayer) {
             logCheckpointRngPhase("capture-after-restore", it->second);
             skkbot2::log::info("[CK] after CheckpointStateManager::restore");
             skkbot2::Logger::get().flush();
+            if (engine->rngLocked && !it->second.advRandStates.empty()) {
+                skk::advRandomRestore(it->second.advRandStates);
+            }
 
             engine->finishCaptureRestore(this, it->second.priorTick);
             skkbot2::seam_probe::log("skk-after-reconcile", m_player1, 0.f, it->second.priorTick);
@@ -2061,6 +2070,14 @@ class $modify(MacroPlayLayer, PlayLayer) {
                 engine->restoreLockedShakeState(ref.rng.shakeState);
                 if (engine->rngLocked) {
                     skk::restoreTripleRng({ref.rng.fastRandState, ref.rng.teleportState});
+                    if (!ref.advRandStates.empty()) {
+                        skk::advRandomRestore(ref.advRandStates);
+                    } else {
+                        const uint32_t advSeedSalt =
+                            (engine->activeSk && engine->activeSk->rngSeed != 0)
+                                ? engine->activeSk->rngSeed : engine->rngSeedVal;
+                        skk::advRandomReseedAt(advSeedSalt, checkpoint->m_gameState.m_currentProgress);
+                    }
                 }
 
                 m_queuedButtons.clear();
@@ -2069,6 +2086,9 @@ class $modify(MacroPlayLayer, PlayLayer) {
                 m_queuedButtons.clear();
                 CheckpointStateManager::restore(this, ref);
                 logCheckpointRngPhase("play-after-restore", ref);
+                if (engine->rngLocked && !ref.advRandStates.empty()) {
+                    skk::advRandomRestore(ref.advRandStates);
+                }
 
                 engine->stepPairCount = std::max(0, ref.priorTick - 1);
                 engine->stepPairFrac = 0.0;

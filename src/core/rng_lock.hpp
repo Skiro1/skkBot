@@ -51,7 +51,8 @@ uint64_t shakeStateGet();
 void shakeStateSet(uint64_t state);
 
 void applyRngBoundaryReseed(uint64_t primary, uint64_t teleport,
-                            uint32_t seedSalt, int progress);
+                            uint32_t seedSalt, int progress,
+                            std::vector<uint64_t> const& advRandStates = {});
 
 void regenerateVarianceFromSeed(uint64_t seed, float* varianceTable, size_t count);
 

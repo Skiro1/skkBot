@@ -1,3 +1,12 @@
+# v0.1.61 (2026-11-29)
+Hotfix: practice checkpoint RNG restore for random-trigger levels (SKK/SKC).
+
+## Fixes
+- **Fixed random trigger layout after practice checkpoint (SKK/SKC)**: per-object RNG states (`2068/1912/3607`) are now captured and restored with practice checkpoints/boundaries (Silicate-style `advRandStates`), instead of formula-only reseed. Fixes random-trigger/Move-group layout drift reported on SKK and SKC recordings; legacy macros/boundaries without saved states keep formula fallback.
+- **SKK3 compatibility**: practice-fix/RNG boundary sections now carry an `advRandStates` tail; older readers still read the fixed part.
+
+---
+
 # v0.1.6 (2026-11-29)
 2.1 Physics improvements, SKK seed/RNG determinism fixes, SKK import fix, and Geode v6.1.0 update.
 

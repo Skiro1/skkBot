@@ -80,6 +80,7 @@ struct PracticeFixCheckpoint {
     std::vector<int32_t> brokenObjectUIDs;
     std::vector<std::pair<int32_t, int32_t>> persistentItems;
     std::vector<std::pair<uint16_t, float>> variance;
+    std::vector<uint64_t> advRandStates;
     bool clickReleased[6] = { true, true, true, true, true, true };
     float p1_x = 0.f, p1_y = 0.f, p1_rotation = 0.f;
     double p1_yVelocity = 0.0, p1_fallSpeed = 0.0;
@@ -213,6 +214,7 @@ struct Macro {
         uint64_t primary = 0;
         uint64_t shake = 0;
         uint64_t teleport = 0;
+        std::vector<uint64_t> advRandStates;
     };
     std::vector<RngBoundary> rngBoundaries;
 };

@@ -278,6 +278,7 @@ public:
         int progress = -1;
         uint64_t primary = 0;
         uint64_t teleport = 0;
+        std::vector<uint64_t> advRandStates;
     };
     PendingRngBoundary pendingRngBoundary;
     size_t nextBoundaryIndex = 0;
@@ -2289,11 +2290,15 @@ bool syncAccuracyFromGame() {
                 boundary.primary = liveTriple.primary;
                 boundary.shake = skk::shakeStateGet();
                 boundary.teleport = liveTriple.teleport;
+                boundary.advRandStates = !pendingRngBoundary.advRandStates.empty()
+                    ? pendingRngBoundary.advRandStates
+                    : skk::advRandomCapture();
                 activeSk->rngBoundaries.push_back(boundary);
                 skkbot2::log::info("RECORD rng boundary: tick={} progress={} "
-                    "live(0x{:X},0x{:X})",
+                    "live(0x{:X},0x{:X}) advStates={}",
                     boundary.tick, boundary.progress,
-                    boundary.primary, boundary.teleport);
+                    boundary.primary, boundary.teleport,
+                    boundary.advRandStates.size());
                 pendingRngBoundary = {};
                 markActiveMacroDirty();
             }

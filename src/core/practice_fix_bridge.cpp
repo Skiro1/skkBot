@@ -158,6 +158,7 @@ SkPracticeFixCheckpoint bundleToWire(
     w.teleportRandomState = bundle.teleportRandomState;
     w.persistentItems = bundle.persistentItems;
     w.variance = bundle.variance;
+    w.advRandStates = bundle.advRandStates;
     for (int i = 0; i < 6; ++i) w.clickReleased[i] = bundle.clickReleased[i];
 
     if (bundle.hasFullState) {
@@ -198,6 +199,7 @@ CheckpointStateBundle wireToBundle(
     bundle.rng.teleportState = wire.teleportRandomState;
     bundle.persistentItems = wire.persistentItems;
     bundle.variance = wire.variance;
+    bundle.advRandStates = wire.advRandStates;
     for (int i = 0; i < 6; ++i) bundle.clickReleased[i] = wire.clickReleased[i];
 
     bundle.hasFullState = true;

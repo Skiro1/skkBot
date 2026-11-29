@@ -222,10 +222,13 @@ void pinTripleSeedAtReset(uint64_t primary, uint64_t teleport) {
 }
 
 void applyRngBoundaryReseed(uint64_t primary, uint64_t teleport,
-                            uint32_t seedSalt, int progress) {
+                            uint32_t seedSalt, int progress,
+                            std::vector<uint64_t> const& advRandStates) {
     pinTripleSeedAtReset(primary, teleport);
 
-    if (progress >= 0) {
+    if (!advRandStates.empty()) {
+        advRandomRestore(advRandStates);
+    } else if (progress >= 0) {
         advRandomReseedAt(seedSalt, progress);
     }
 }
@@ -243,9 +246,12 @@ void pinTripleSeedAtReset(uint64_t primary, uint64_t teleport) {
     *gdTeleportRng()  = teleport;
 }
 void applyRngBoundaryReseed(uint64_t primary, uint64_t teleport,
-                            uint32_t seedSalt, int progress) {
+                            uint32_t seedSalt, int progress,
+                            std::vector<uint64_t> const& advRandStates) {
     pinTripleSeedAtReset(primary, teleport);
-    if (progress >= 0) {
+    if (!advRandStates.empty()) {
+        advRandomRestore(advRandStates);
+    } else if (progress >= 0) {
         advRandomReseedAt(seedSalt, progress);
     }
 }

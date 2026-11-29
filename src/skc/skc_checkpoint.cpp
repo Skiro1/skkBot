@@ -435,6 +435,11 @@ std::optional<uint32_t> PracticeFix::apply(
         if (engine->rngLocked) {
             skk::restoreTripleRng({state.rng.fastRandState,
                                    state.rng.teleportState});
+            if (!state.advRandStates.empty()) {
+                skk::advRandomRestore(state.advRandStates);
+            } else {
+                skk::advRandomReseed(skk::currentAttemptSeed());
+            }
         }
     }
 

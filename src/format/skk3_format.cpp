@@ -1384,6 +1384,10 @@ static void writePracticeFixSection(std::vector<uint8_t>& out, std::vector<Pract
         if (cp.p2_holdingLeft) p2Hold |= 2u;
         writeLE<uint8_t>(out, p2Hold);
     }
+    for (auto const& cp : checkpoints) {
+        writeVarint(out, static_cast<uint64_t>(cp.advRandStates.size()));
+        for (uint64_t s : cp.advRandStates) writeLE<uint64_t>(out, s);
+    }
 }
 
 static std::vector<PracticeFixCheckpoint> readPracticeFixSection(ReadContext& ctx, std::string* error) {
@@ -1485,6 +1489,16 @@ static std::vector<PracticeFixCheckpoint> readPracticeFixSection(ReadContext& ct
         if (!validTime(cp.timeSeconds)) { if (error) *error = "invalid practice-fix checkpoint time"; ctx.failed = true; break; }
         checkpoints.push_back(cp);
     }
+    if (!ctx.failed && ctx.position < ctx.end) {
+        for (size_t i = 0; i < checkpoints.size() && !ctx.failed; ++i) {
+            uint64_t advCount = readVarint(ctx);
+            if (advCount > 200000) { if (error) *error = "advRand count too high"; ctx.failed = true; break; }
+            checkpoints[i].advRandStates.resize(static_cast<size_t>(advCount));
+            for (size_t j = 0; j < static_cast<size_t>(advCount) && !ctx.failed; ++j) {
+                checkpoints[i].advRandStates[j] = readLE<uint64_t>(ctx);
+            }
+        }
+    }
     return checkpoints;
 }
 
@@ -1501,6 +1515,16 @@ static std::vector<Macro::RngBoundary> readRngBoundariesSection(ReadContext& ctx
         boundary.shake = readLE<uint64_t>(ctx);
         boundary.teleport = readLE<uint64_t>(ctx);
         boundaries.push_back(boundary);
+    }
+    if (!ctx.failed && ctx.position < ctx.end) {
+        for (size_t i = 0; i < boundaries.size() && !ctx.failed; ++i) {
+            uint64_t advCount = readVarint(ctx);
+            if (advCount > 200000) { if (error) *error = "advRand count too high"; ctx.failed = true; break; }
+            boundaries[i].advRandStates.resize(static_cast<size_t>(advCount));
+            for (size_t j = 0; j < static_cast<size_t>(advCount) && !ctx.failed; ++j) {
+                boundaries[i].advRandStates[j] = readLE<uint64_t>(ctx);
+            }
+        }
     }
     return boundaries;
 }
@@ -1631,6 +1655,10 @@ std::vector<uint8_t> serialize(Macro const& macro, WriteOptions options) {
                 writeLE<uint64_t>(sectionPayload, boundary.primary);
                 writeLE<uint64_t>(sectionPayload, boundary.shake);
                 writeLE<uint64_t>(sectionPayload, boundary.teleport);
+            }
+            for (auto const& boundary : macro.rngBoundaries) {
+                writeVarint(sectionPayload, static_cast<uint64_t>(boundary.advRandStates.size()));
+                for (uint64_t s : boundary.advRandStates) writeLE<uint64_t>(sectionPayload, s);
             }
         });
     }
@@ -2169,6 +2197,7 @@ namespace {
         result.brokenObjectUIDs = sk.brokenObjectUIDs;
         result.persistentItems = sk.persistentItems;
         result.variance = sk.variance;
+        result.advRandStates = sk.advRandStates;
         for (int i = 0; i < 6; ++i) result.clickReleased[i] = sk.clickReleased[i];
         result.p1_x = sk.p1_x; result.p1_y = sk.p1_y; result.p1_rotation = sk.p1_rotation;
         result.p1_yVelocity = sk.p1_yVelocity; result.p1_fallSpeed = sk.p1_fallSpeed;
@@ -2239,6 +2268,7 @@ namespace {
         result.brokenObjectUIDs = cp.brokenObjectUIDs;
         result.persistentItems = cp.persistentItems;
         result.variance = cp.variance;
+        result.advRandStates = cp.advRandStates;
         for (int i = 0; i < 6; ++i) result.clickReleased[i] = cp.clickReleased[i];
         result.p1_x = cp.p1_x; result.p1_y = cp.p1_y; result.p1_rotation = cp.p1_rotation;
         result.p1_yVelocity = cp.p1_yVelocity; result.p1_fallSpeed = cp.p1_fallSpeed;
@@ -2404,6 +2434,7 @@ Macro fromSkMacro(SkMacro const& macro) {
         wire.primary = boundary.primary;
         wire.shake = boundary.shake;
         wire.teleport = boundary.teleport;
+        wire.advRandStates = boundary.advRandStates;
         result.rngBoundaries.push_back(wire);
     }
     result.checkpoints.reserve(macro.checkpoints.size());
@@ -2485,6 +2516,7 @@ SkMacro toSkMacro(Macro const& macro) {
         runtime.primary = boundary.primary;
         runtime.shake = boundary.shake;
         runtime.teleport = boundary.teleport;
+        runtime.advRandStates = boundary.advRandStates;
         result.rngBoundaries.push_back(runtime);
     }
     normalizeSkRngBoundaries(result);
