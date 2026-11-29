@@ -272,6 +272,10 @@ private:
     double m_audioFadeOutSec = 0.0;
     double m_audioFadeOutRemain = 0.0;
     int m_audioFadeDiag = 0;
+    int64_t m_lastAudioBlockPts = -1;
+    uint64_t m_lastAudioBlockHash = 0;
+    bool m_lastAudioBlockHashValid = false;
+    int m_audioBlockAnomalyCount = 0;
     std::string m_audioCodecUsed;
     float m_musicVolume = 1.0f;
     float m_sfxVolume = 1.0f;

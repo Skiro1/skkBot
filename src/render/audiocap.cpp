@@ -237,9 +237,16 @@ void AudioCapture::pump(double levelTime) {
     }
 
     m_lastLevelTime = levelTime;
+    m_fmodUpdateCalls = 0;
     m_shouldUpdateFmod = true;
     FMODAudioEngine::get()->update(static_cast<float>(dt));
     m_shouldUpdateFmod = false;
+    if (m_fmodUpdateCalls > 1) {
+        skkbot2::log::warn(
+            "[RENDER] audio pump: FMODAudioEngine::update called {} times for "
+            "one pump dt={:.4f}s (levelTime={:.3f}) - extra fmodTime advance risk",
+            m_fmodUpdateCalls, dt, levelTime);
+    }
 
     if (m_monitorSystem) {
         m_monitorSystem->update();

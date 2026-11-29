@@ -153,17 +153,24 @@ void FMODSystemUpdateHook(FMOD::System* self) {
     if (!ac.shouldUpdateFmod()) {
         return;
     }
+    static bool s_loggedRecheckFix = false;
+    if (!s_loggedRecheckFix) {
+        s_loggedRecheckFix = true;
+        skkbot2::log::info("[RENDER] FMOD hook: recheck+maxSamples fix active");
+    }
     unsigned int bufferLength = 0;
     int bufferCount = 0;
     self->getDSPBufferSize(&bufferLength, &bufferCount);
     if (bufferLength == 0) {
         bufferLength = 1024;
     }
-    const double requiredDt = std::max(ac.fmodTime() - ac.time(), 0.0);
-    const int requiredSamples = static_cast<int>(
-        requiredDt * static_cast<double>(ac.sampleRate()));
+    const double initialRequiredDt = std::max(ac.fmodTime() - ac.time(), 0.0);
+    const int maxSamples = static_cast<int>(
+        initialRequiredDt * static_cast<double>(ac.sampleRate()));
     int processedSamples = 0;
-    while (requiredSamples > processedSamples && processedSamples < 1000000) {
+    while (processedSamples < 1000000 && processedSamples < maxSamples) {
+        const double requiredDt = std::max(ac.fmodTime() - ac.time(), 0.0);
+        if (requiredDt <= 0.0) break;
         self->update();
         processedSamples += static_cast<int>(bufferLength);
     }
@@ -355,8 +362,10 @@ class $modify(FMODAudioEngine) {
             if (!ac.shouldUpdateFmod()) {
                 return;
             }
+            ac.noteFmodEngineUpdate();
             ac.addFmodTime(dt);
             FMODAudioEngine::update(dt);
+            this->m_allAudioPaused = false;
             return;
         }
         FMODAudioEngine::update(dt);

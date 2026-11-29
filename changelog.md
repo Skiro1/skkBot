@@ -1,8 +1,13 @@
 # v0.1.64 (2026-11-30)
-Render audio kick fix for renders where the level song uses musicID 0.
+Render audio stability fixes (musicID 0 kick, mixer over-production, music channel lag).
 
 ## Fixes
 - **Fixed delayed/sharp-cut song start in render (musicID 0)**: render begin no longer treats musicID 0 as unknown, so it performs the immediate audio kick instead of arming a deferred restart that could start the song late. Also removed a duplicate `startMusic()` call in the `m_musicPrepared` render-begin path and fixed music-position lookup to resolve musicID 0.
+- **Fixed render audio stutter/repeat/forward shift during encoder stalls**: FMOD render hook now rechecks `fmodTime - time()` each iteration and caps production to the initial pump gap, preventing mixer over-production past `fmodTime` when the encoder drains PCM concurrently. This fixes audible jumps/repeats seen as `mixer/track/encT` running ahead of `fmodT`.
+- **Fixed render music channel lag**: render pump now forces `m_allAudioPaused=false` after `FMODAudioEngine::update`, preventing track position from lagging behind the mixer/DSP clock.
+
+## Diagnostics
+- Added `track/fmodT/encT` to `[RENDER] av-sync` and audio-block continuity warnings for faster render audio debugging.
 
 ---
 

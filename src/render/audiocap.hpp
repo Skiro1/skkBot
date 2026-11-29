@@ -45,6 +45,9 @@ class AudioCapture {
     double fmodTime() const { return m_fmodTime; }
     double time() const { return m_time.load(std::memory_order_acquire); }
     void addFmodTime(double dt) { m_fmodTime += dt; }
+    void noteFmodEngineUpdate() { ++m_fmodUpdateCalls; }
+    int fmodUpdateCalls() const { return m_fmodUpdateCalls; }
+    void resetFmodUpdateCalls() { m_fmodUpdateCalls = 0; }
     void onPumped(int samples) { m_pumped += samples; }
 
     void pump(double levelTime);
@@ -122,6 +125,7 @@ class AudioCapture {
     int64_t m_rmsLastLog = 0;
 
     bool m_shouldUpdateFmod = false;
+    int m_fmodUpdateCalls = 0;
     double m_fmodTime = 0.0;
     std::atomic<double> m_time{0.0};
     double m_lastLevelTime = 0.0;

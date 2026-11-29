@@ -1288,6 +1288,10 @@ bool Renderer::setupAudioStream() {
     m_audioPackets = 0;
     m_audioAccum.clear();
     m_audioFadeDiag = 0;
+    m_lastAudioBlockPts = -1;
+    m_lastAudioBlockHash = 0;
+    m_lastAudioBlockHashValid = false;
+    m_audioBlockAnomalyCount = 0;
     skkbot2::log::info(
         "[RENDER] audio stream: {} @ {} kbps, {} Hz x {} ch ({} fps codec) "
         "fade: in={:.1f}s out={:.1f}s",
@@ -1351,11 +1355,15 @@ void Renderer::logAvSync(GJBaseGameLayer* layer) {
             ? "  << audio kick was UNKNOWN and the deferred restart fired"
             : "  << audio kick UNKNOWN, deferred restart never fired";
     }
+    const double trackT = musicPositionSeconds();
+    const double fmodT = ac.fmodTime();
+    const double encTime = ac.time();
     skkbot2::log::info(
         "[RENDER] av-sync: video={:.3f}s sim={:+.3f}s audio={:.3f}s "
-        "mixer={:.3f}s preroll={:.3f}s drift(audio-video)={:+.3f}s "
-        "drift(sim-video)={:+.3f}s content={:.3f}x{}", videoT, simT, audioT,
-        mixT, pre, drift, simT - videoT, contentSpeed, contentNote);
+        "mixer={:.3f}s preroll={:.3f}s track={:.3f}s fmodT={:.3f}s encT={:.3f}s "
+        "drift(audio-video)={:+.3f}s drift(sim-video)={:+.3f}s content={:.3f}x{}",
+        videoT, simT, audioT, mixT, pre, trackT, fmodT, encTime, drift,
+        simT - videoT, contentSpeed, contentNote);
     if (std::abs(drift) > 0.25) {
         skkbot2::log::warn(
             "[RENDER] av-sync: audio and video drifted apart by {:+.3f}s at "
@@ -1383,6 +1391,34 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
     }
     const int frameSize =
         m_audioCtx->frame_size > 0 ? m_audioCtx->frame_size : 1024;
+
+    {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(block);
+        const size_t nbytes = static_cast<size_t>(frameSize) * 2 * sizeof(float);
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < nbytes; ++i) {
+            h ^= bytes[i];
+            h *= 1099511628211ull;
+        }
+        const bool sameHash = m_lastAudioBlockHashValid && h == m_lastAudioBlockHash;
+        const bool badPts = m_lastAudioBlockPts >= 0 &&
+                            pts != m_lastAudioBlockPts + frameSize;
+        if ((sameHash || badPts) && m_audioBlockAnomalyCount < 200) {
+            ++m_audioBlockAnomalyCount;
+            skkbot2::log::warn(
+                "[RENDER] audio-block anomaly: pts={} expected={} sameHash={} "
+                "hash={:016x} prevHash={:016x} frameSize={} t={:.3f}s",
+                pts,
+                m_lastAudioBlockPts >= 0 ? m_lastAudioBlockPts + frameSize : -1,
+                sameHash ? 1 : 0,
+                h, m_lastAudioBlockHash, frameSize,
+                m_audioSampleRate > 0
+                    ? static_cast<double>(pts) / m_audioSampleRate : 0.0);
+        }
+        m_lastAudioBlockPts = pts;
+        m_lastAudioBlockHash = h;
+        m_lastAudioBlockHashValid = true;
+    }
 
     double gain = 1.0;
     if (m_audioFadeInSec > 0.0 && m_audioSampleRate > 0) {
@@ -1505,6 +1541,10 @@ void Renderer::freeAudio() {
     m_audioCodec = nullptr;
     m_audioStream = nullptr;
     m_audioAccum.clear();
+    m_lastAudioBlockPts = -1;
+    m_lastAudioBlockHash = 0;
+    m_lastAudioBlockHashValid = false;
+    m_audioBlockAnomalyCount = 0;
 }
 
 bool Renderer::begin(PlayLayer* layer) {
