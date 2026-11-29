@@ -82,6 +82,7 @@ void Gui::init() {
         { Bind::ResetLevel,   "Reset Level", 0, 0, "keybind_reset_level",    0x52 },
         { Bind::Record,      "Record",      0,   1, "keybind_record",         0x52 },
         { Bind::Play,        "Play",        0,   1, "keybind_play",           0x50 },
+        { Bind::StepBackward, "Step Backward",0, 1, "keybind_step_backward",  0 },
         { Bind::StepForward, "Step Forward",0,   1, "keybind_step_forward",   0x43 },
         { Bind::StepToggle,  "Step Toggle", 0,   1, "keybind_step_toggle",    0x54 },
         { Bind::Hitboxes,    "Hitboxes",    0,   2, "keybind_hitboxes",       0x48 },
@@ -821,7 +822,8 @@ void Gui::applyCursorForOpenState() {
     auto* play = PlayLayer::get();
     bool hiddenInGame = play && !GameManager::get()->getGameVariable("0024");
 
-    if (open) {
+    const bool activeUi = open;
+    if (activeUi) {
         if (!cursorForced) {
             cursorForced = true;
             cursorPrevShouldHide = view->getShouldHideCursor();
@@ -898,6 +900,7 @@ void Gui::draw() {
     } else if (recordQueued) {
         statusStr = "QUEUED";
         statusColor = ImVec4(1.0f, 0.8f, 0.1f, 1.0f);
+        statusColor = ImVec4(1.0f, 0.8f, 0.1f, 1.0f);
     }
     ImGui::PushStyleColor(ImGuiCol_Text, statusColor);
     ImGui::TextUnformatted("Status:");
@@ -939,7 +942,8 @@ void Gui::draw() {
     ImGui::SameLine();
 
     bool noMacroToPlay = isSkc ? (!bot.hasInputs() && macroName[0] == '\0') : (!engine->hasMacroInputs() && macroName[0] == '\0');
-    ImGui::BeginDisabled(capturing || recordQueued || saveBusy || (noMacroToPlay && !executing && !playArmed));
+    ImGui::BeginDisabled(capturing || recordQueued || saveBusy ||
+                         (noMacroToPlay && !executing && !playArmed));
     if (ImGui::Button(executing || playArmed ? "Stop" : "Play", ImVec2(pairW, 26))) {
         if (executing) {
             if (isSkc) {
@@ -1072,7 +1076,8 @@ void Gui::draw() {
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(capturing || recordQueued || executing || playArmed || saveBusy);
+    ImGui::BeginDisabled(capturing || recordQueued || executing || playArmed ||
+                         saveBusy);
     if (ImGui::Button("Load", ImVec2(btnW, 0))) {
         if (macroName[0] == '\0') {
             Notification::create("Macro name is empty",
@@ -1636,6 +1641,7 @@ static constexpr Gui::BindInfo kBindRows[Gui::kBindCount] = {
     { Gui::Bind::ResetLevel,  "Reset Level", 0,    0 },
     { Gui::Bind::Record,      "Record",      0,    1 },
     { Gui::Bind::Play,        "Play",        0,    1 },
+    { Gui::Bind::StepBackward,"Step Backward", 0,  1 },
     { Gui::Bind::StepForward, "Step Forward",0,    1 },
     { Gui::Bind::StepToggle,  "Step Toggle", 0,    1 },
     { Gui::Bind::Hitboxes,    "Hitboxes",    0,    2 },
@@ -1647,7 +1653,7 @@ static constexpr Gui::BindInfo kBindRows[Gui::kBindCount] = {
 
 static constexpr const char* kBindSaveKeys[Gui::kBindCount] = {
     "menu_keybind", "keybind_reset_level",
-    "keybind_record", "keybind_play", "keybind_step_forward",
+    "keybind_record", "keybind_play", "keybind_step_backward", "keybind_step_forward",
     "keybind_step_toggle", "keybind_hitboxes", "keybind_speedhack",
     "keybind_noclip", "keybind_trajectory", "keybind_layout_mode",
 };
@@ -1684,14 +1690,22 @@ bool Gui::transportAllowedFor(Bind b) const {
     const bool listOpen = showMacroList;
     const bool stepperOn = FrameStepper::get().isEnabled();
     const bool hasInputs = isSkc ? bot.hasInputs() : engine->hasMacroInputs();
-
     if (b == Bind::Record) {
-        return !playActive && !renderBusy && !saveBusy && !listOpen && !stepperOn;
+
+        return !playActive && !renderBusy && !saveBusy &&
+
+               !listOpen && !stepperOn;
+
     }
+
     if (b == Bind::Play) {
-        return !recActive && !renderBusy && !saveBusy && !listOpen && !stepperOn &&
-               (hasInputs || playActive);
+
+        return !recActive && !renderBusy && !saveBusy &&
+
+               !listOpen && !stepperOn && (hasInputs || playActive);
+
     }
+
     return true;
 }
 
@@ -1924,6 +1938,7 @@ bool Gui::handleKey(int key, bool down, bool repeat) {
     }
 
     const bool stepBind = (key == bindKeys[static_cast<int>(Bind::StepForward)] ||
+                           key == bindKeys[static_cast<int>(Bind::StepBackward)] ||
                            key == bindKeys[static_cast<int>(Bind::StepToggle)]);
     bool stepGate = true;
     if (stepBind) {
@@ -1938,6 +1953,15 @@ bool Gui::handleKey(int key, bool down, bool repeat) {
         const int bound = bindKeys[i];
         if (bound == 0 || key != bound) continue;
 
+        if (b == Bind::StepBackward) {
+            if (!stepGate) return true;
+            auto& stepper = FrameStepper::get();
+            stepper.setKeyHoldState(down, false);
+            if (down && !repeat) {
+                stepper.stepBackward();
+            }
+            return true;
+        }
         if (b == Bind::StepForward) {
             if (!stepGate) return true;
             auto& stepper = FrameStepper::get();

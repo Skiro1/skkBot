@@ -77,6 +77,7 @@ struct Gui {
         ResetLevel,
         Record,
         Play,
+        StepBackward,
         StepForward,
         StepToggle,
         Hitboxes,

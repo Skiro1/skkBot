@@ -19,10 +19,13 @@ struct VanillaFlags {
     bool enable22Changes = true;
     bool enableImpulseFix = true;
     bool enablePlayerSqueeze = true;
+    bool fixNegativeScale = true;
+    bool allowStaticRotate = true;
+    bool decreaseBoostSlide = true;
     bool disablePlayerSqueezeP1 = false;
     bool disablePlayerSqueezeP2 = false;
-    bool enable22ChangesP1 = true;
-    bool enable22ChangesP2 = true;
+    bool enable22ChangesP1 = false;
+    bool enable22ChangesP2 = false;
     bool fixGravityBugP1 = true;
     bool fixGravityBugP2 = true;
     bool fixRobotJumpP1 = true;
@@ -45,7 +48,7 @@ static inline void apply21PlayerFlags(PlayerObject* player) {
     player->m_fixRobotJump = false;
     player->m_disablePlayerSqueeze = true;
     player->m_enableImpulseFix = false;
-    player->m_enable22Changes = false;
+    player->m_enable22Changes = true;
 }
 
 static inline void apply21LevelFlags(GJBaseGameLayer* layer) {
@@ -57,6 +60,9 @@ static inline void apply21LevelFlags(GJBaseGameLayer* layer) {
         layer->m_levelSettings->m_enable22Changes = false;
         layer->m_levelSettings->m_enableImpulseFix = false;
         layer->m_levelSettings->m_enablePlayerSqueeze = false;
+        layer->m_levelSettings->m_fixNegativeScale = false;
+        layer->m_levelSettings->m_allowStaticRotate = false;
+        layer->m_levelSettings->m_decreaseBoostSlide = false;
     }
     layer->m_enable22Changes = false;
     if (layer->m_player1) apply21PlayerFlags(layer->m_player1);
@@ -73,6 +79,9 @@ static inline void captureVanillaFlags(GJBaseGameLayer* layer) {
     s_vanillaFlags.enable22Changes = layer->m_levelSettings->m_enable22Changes;
     s_vanillaFlags.enableImpulseFix = layer->m_levelSettings->m_enableImpulseFix;
     s_vanillaFlags.enablePlayerSqueeze = layer->m_levelSettings->m_enablePlayerSqueeze;
+    s_vanillaFlags.fixNegativeScale = layer->m_levelSettings->m_fixNegativeScale;
+    s_vanillaFlags.allowStaticRotate = layer->m_levelSettings->m_allowStaticRotate;
+    s_vanillaFlags.decreaseBoostSlide = layer->m_levelSettings->m_decreaseBoostSlide;
     if (layer->m_player1) {
         s_vanillaFlags.disablePlayerSqueezeP1 = layer->m_player1->m_disablePlayerSqueeze;
         s_vanillaFlags.enable22ChangesP1 = layer->m_player1->m_enable22Changes;
@@ -99,6 +108,9 @@ static inline void restoreVanillaFlags(GJBaseGameLayer* layer) {
         layer->m_levelSettings->m_enable22Changes = s_vanillaFlags.enable22Changes;
         layer->m_levelSettings->m_enableImpulseFix = s_vanillaFlags.enableImpulseFix;
         layer->m_levelSettings->m_enablePlayerSqueeze = s_vanillaFlags.enablePlayerSqueeze;
+        layer->m_levelSettings->m_fixNegativeScale = s_vanillaFlags.fixNegativeScale;
+        layer->m_levelSettings->m_allowStaticRotate = s_vanillaFlags.allowStaticRotate;
+        layer->m_levelSettings->m_decreaseBoostSlide = s_vanillaFlags.decreaseBoostSlide;
     }
     layer->m_enable22Changes = s_vanillaFlags.enable22Changes;
     if (layer->m_player1) {
@@ -258,13 +270,11 @@ class $modify(Legacy21PlayerObject, PlayerObject) {
 
         if (!skkbot2::physics21::isEnabled()) return;
 
-        if (!m_isShip && !m_isBird && !m_isDart && !m_isSwing && !m_isRobot && !m_isSpider) {
-            if (!m_isDashing && (m_isOnGround || m_isOnGround2)) {
-                float r = getRotation();
-                float snapped = std::round(r / 90.0f) * 90.0f;
-                if (std::abs(r - snapped) > 0.001f) {
-                    setRotation(snapped);
-                }
+        if (isInNormalMode() && !m_isDashing && (m_isOnGround || m_isOnGround2)) {
+            float r = getRotation();
+            float snapped = std::round(r / 90.0f) * 90.0f;
+            if (std::abs(r - snapped) > 0.001f) {
+                setRotation(snapped);
             }
         }
     }
@@ -274,31 +284,12 @@ class $modify(Legacy21PlayerObject, PlayerObject) {
 
         if (!skkbot2::physics21::isEnabled()) return;
 
-        if (!m_isShip && !m_isBird && !m_isDart && !m_isSwing && !m_isRobot && !m_isSpider) {
-            if (!m_isDashing && (m_isOnGround || m_isOnGround2)) {
-                float r = getRotation();
-                float snapped = std::round(r / 90.0f) * 90.0f;
-                if (std::abs(r - snapped) > 0.001f) {
-                    setRotation(snapped);
-                }
+        if (isInNormalMode() && !m_isDashing && (m_isOnGround || m_isOnGround2)) {
+            float r = getRotation();
+            float snapped = std::round(r / 90.0f) * 90.0f;
+            if (std::abs(r - snapped) > 0.001f) {
+                setRotation(snapped);
             }
-        }
-    }
-
-    void runNormalRotation(bool notNormalMode, float speed) {
-        if (!skkbot2::physics21::isEnabled()) {
-            PlayerObject::runNormalRotation(notNormalMode, speed);
-            return;
-        }
-
-        bool isBall = !isFlying() && !m_isRobot && !m_isSpider && m_isBall;
-        bool isCube = !isFlying() && !m_isRobot && !m_isSpider && !m_isBall;
-
-        if (notNormalMode || (isCube && !m_isDashing) || (isBall && !m_isDashing)) {
-            m_isRotating = true;
-            float duration = (m_vehicleSize != 1.0f) ? (20.0f / 60.0f) : (26.0f / 60.0f);
-            int rotatedMod = m_isSideways ? -1 : 1;
-            m_rotationSpeed = (180.0f * flipMod() * reverseMod() * rotatedMod * m_gravityMod * speed) / duration;
         }
     }
 
@@ -308,25 +299,6 @@ class $modify(Legacy21PlayerObject, PlayerObject) {
             return;
         }
         PlayerObject::setYVelocity(velocity, type);
-    }
-
-    void flipGravity(bool upsideDown, bool noEffects) {
-        const bool flips = m_isUpsideDown != upsideDown;
-        PlayerObject::flipGravity(upsideDown, noEffects);
-        if (flips && skkbot2::physics21::isEnabled()) {
-            m_yVelocity *= (1.75 / 0.5);
-        }
-    }
-
-    void ringJump(RingObject* ring, bool unk) {
-        if (skkbot2::physics21::isEnabled()) {
-            const float yStart = m_yStart;
-            m_yStart = 11.180032f;
-            PlayerObject::ringJump(ring, unk);
-            m_yStart = yStart;
-            return;
-        }
-        PlayerObject::ringJump(ring, unk);
     }
 
     void bumpPlayer(float force, int type, bool effect, GameObject* object) {
@@ -360,14 +332,6 @@ class $modify(Legacy21PlayLayer, PlayLayer) {
 };
 
 class $modify(Legacy21GameLayer, GJBaseGameLayer) {
-    void flipGravity(PlayerObject* player, bool upsideDown, bool unk) {
-        const bool flips = player && player->m_isUpsideDown != upsideDown;
-        GJBaseGameLayer::flipGravity(player, upsideDown, unk);
-        if (flips && skkbot2::physics21::isEnabled() && player) {
-            player->m_yVelocity *= (1.75 / 0.5);
-        }
-    }
-
     void checkRepellPlayer() {
         if (skkbot2::physics21::isEnabled()) {
             return;

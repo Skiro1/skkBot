@@ -1,3 +1,18 @@
+# v0.1.6 (2026-11-29)
+2.1 Physics improvements, SKK seed/RNG determinism fixes, SKK import fix, and Geode v6.1.0 update.
+
+## Improvements
+- **Improved 2.1 Physics (BETA)**: further 2.1 Physics refinements and stability improvements.
+- **Improved Seed in SKK**: SKK per-object RNG (2068/1912/3607) is now reseeded with the same `advRandomBase` formula on record and playback, including practice-checkpoint boundaries, preventing random-section desync.
+
+## Fixes
+- **Fixed SKK import**: fixed SKK3 RLE/import handling for affected macros.
+
+## Compatibility
+- **Updated to Geode v6.1.0**: built and packaged against Geode 6.1.0 (GD 2.2091).
+
+---
+
 # v0.1.5 (2026-11-21)
 2.1 Physics support (Beta), renderer speedup (CUDA Zero-Copy & Fast Render), Record & Play enhancements for SKK/SKC, GUI fixes, and Geode v6.0.0-beta.1 update.
 

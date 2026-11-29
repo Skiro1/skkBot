@@ -1,4 +1,4 @@
-#ifndef _paths_hpp
+﻿#ifndef _paths_hpp
 #define _paths_hpp
 
 
@@ -64,6 +64,7 @@ inline std::vector<std::pair<std::string, fs::path>> summary() {
     return {
         { "data", dataRoot() },
         { "replays", replays() },
+
         { "videos", videos() },
         { "fonts", fonts() },
         { "ffmpeg", ffmpeg() },

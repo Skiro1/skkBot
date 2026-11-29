@@ -311,6 +311,14 @@ namespace {
     }
 
     static bool shouldUseCustomTiming(ReplayEngine const& engine) {
+        if (!skkbot2::render::Renderer::get().isRecording()) {
+            if (auto* pl = PlayLayer::get()) {
+                if (pl->m_hasCompletedLevel || pl->m_levelEndAnimationStarted) {
+                    return false;
+                }
+            }
+        }
+
         const bool skcSession = skk::skc::Bot::get().isEnabled();
 
         if (skk::gameplay::isEditorPlaytest()) {
@@ -471,6 +479,21 @@ namespace {
         }
 
         void advanceNormalScheduler(CCScheduler* scheduler, ReplayEngine& engine, float rawDt) {
+            static double s_lastAdvSpeed = 1.0;
+            if (std::abs(engine.gameSpeed - s_lastAdvSpeed) > 0.0001) {
+                s_lastAdvSpeed = engine.gameSpeed;
+                engine.lastDriveWall = skkbot2::hot::now();
+                g_extraDelta = 0.0;
+                skkbot2::timing::reset_refresh_clock();
+                if (auto* pl = PlayLayer::get()) {
+                    pl->m_extraDelta = 0.0f;
+                }
+                engine.lockAnchorPendingFps = 0;
+                engine.lockAnchorPendingHits = 0;
+                engine.lockWindowFrames = 0;
+                engine.lockOffCadenceInWindow = 0;
+            }
+
             skkbot2::debug::profilerNoteMainThread();
             engine.recentlyInitialized = false;
             engine.tickAccumulator = 0.0f;
@@ -577,10 +600,7 @@ namespace {
                     engine.lockWindowFrames = 0;
                     engine.lockOffCadenceInWindow = 0;
                 }
-                const double learnSpeed =
-                    engine.gameSpeed > 0.01 ? engine.gameSpeed : 1.0;
-                engine.lockLearnsWindow.push_back(
-                    static_cast<float>(pin / learnSpeed));
+                engine.lockLearnsWindow.push_back(static_cast<float>(pin));
                 constexpr size_t kLearnWindow = 240;
                 static std::vector<float> learnSorted;
                 if (!rendering && engine.lockLearnsWindow.size() >= kLearnWindow && pin > 0.0) {
@@ -1146,7 +1166,14 @@ namespace {
         }
         engine->customTickPlanActive = false;
 #else
-        setExpectedTicks(std::max<int64_t>(steps, 0));
+        if (steps <= 0) {
+            setExpectedTicks(0);
+            layer->updateCamera(static_cast<float>(frameDt));
+            layer->updateVisibility(static_cast<float>(frameDt));
+            batProbe(layer, 0, 0.0, planLevelBefore, engine);
+            return;
+        }
+        setExpectedTicks(steps);
         engine->customTickPlanActive = true;
         const bool deferArt = steps > 1;
         if (deferArt) {
@@ -1238,6 +1265,7 @@ void update(float dt) {
           skkbot2::step_trace::refreshCache();
         FrameStepper::get().updateAutoPause();
 
+
         auto* engine = ReplayEngine::get();
         skkbot2::fps::sync(engine->runtimeTickRate(), engine->gameSpeed);
 
@@ -1284,14 +1312,14 @@ void update(float dt) {
         if (engine->tickStepping) {
             skkbot2::fps::release();
             auto* pl = PlayLayer::get();
-            bool canStep = (pl && !pl->m_isPaused && !pl->m_hasCompletedLevel)
+            bool canStep = (pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && !pl->m_levelEndAnimationStarted)
                         || (!pl && skk::gameplay::isEditorPlaytest());
             if (!canStep) {
                 controller.resetVanillaState(*engine);
                 {
-                skkbot2::hot::Timed skkbot2GdBase(skkbot2::hot::SchedVanilla);
-                return CCScheduler::update(dt);
-            }
+                    skkbot2::hot::Timed skkbot2GdBase(skkbot2::hot::SchedVanilla);
+                    return CCScheduler::update(dt);
+                }
             }
 
             if (FrameStepper::get().updateScheduler(this, dt)) {
@@ -1421,7 +1449,7 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
         if (engine->tickStepping) {
             skkbot2::fps::release();
             auto* pl = PlayLayer::get();
-            bool canStep = (pl && !pl->m_isPaused && !pl->m_hasCompletedLevel)
+            bool canStep = (pl && !pl->m_isPaused && !pl->m_hasCompletedLevel && !pl->m_levelEndAnimationStarted)
                         || (!pl && skk::gameplay::isEditorPlaytest());
             if (!canStep) {
                 controller.resetVanillaState(*engine);

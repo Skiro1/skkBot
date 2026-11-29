@@ -46,7 +46,9 @@ renderer using bundled FFmpeg — no extra downloads needed.
   theme customization, custom level art (Layout Mode with `<Default Art>`, RGB colors,
   regular BG), and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
-  and Wave Trail Fix (draw + drag fixes)
+  Wave Trail Fix (draw + drag fixes), and **Frame Window Counter** (subframe/NaN GD & default bands,
+  in-world jump markers, dynamic ms/Hz timing HUD with auto-fade, and per-frame SFX 0f–6f
+  with independent volume and video render audio capture)
 - **Logging system** (None/Error/Warn/Info/All): Geode console + optional file logging,
   split Record/Play log files; off by default
 
@@ -116,11 +118,14 @@ Heartfelt thanks to the authors of these projects — their ideas, formats, reve
 work and open code shaped many parts of this bot (inspiration, techniques and format
 compatibility):
 
-**Bots & mods:**
+**Bots, mods & creators:**
+- **[Antic's Counter](https://geode-sdk.org/mods/anticroom.antics-counter)** by anticroom — frame window sound effects (0f–6f SFX by Exiled_Shade), dynamic ms/Hz timing HUD fade logic, and subframe band styling concepts
 - **[Echo](https://echogd.com/)** — replay codec ideas, drift detection, step tracing, timing insights
 - **[EclipseMenu](https://eclipse.menu/)** — GDR2 macro format compatibility
+- **[frame-window-counter](https://github.com/C0nscious/frame-window-counter)** by C0nscious — frame window analysis and visual counter insights
 - **[GDH](https://gitlab.com/tobyadd/GDH/-/releases)** — replay format compatibility
 - **[GucciBot](https://github.com/Nigelx1/GucciBot)** — GBR format, practice range & tooling concepts
+- **[NaN GD](https://www.youtube.com/@nandl)** — original inspiration for the visual Frame Window Counter UI, subframe counting methodology (240Hz CBF frame windows), and live ms & Hz readout styling
 - **[Neverhook](https://github.com/DeMaxi1337/Neverhook)** — replay format compatibility
 - **[Silicate](https://geode-sdk.org/mods/peony.silicate)** — recording & rendering techniques (FBO capture, audio pumping)
 - **[ToastyReplay](https://toastyreplay.xyz/#pricing)** / **[ToastyReplay Lite](https://geode-sdk.org/mods/toastexgd.toastyreplay-lite)** — replay format compatibility

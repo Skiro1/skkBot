@@ -665,6 +665,7 @@ $on_mod(Loaded) {
 
     skkbot2::gui::get().init();
 
+
     if (!skkbot2::fps::enabled()) {
         skkbot2::fps::restoreVsyncOnStartup();
     }

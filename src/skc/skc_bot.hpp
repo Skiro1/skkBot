@@ -97,6 +97,7 @@ public:
     }
     [[nodiscard]] const std::vector<Action>& getActions() const { return m_macro.actions; }
     [[nodiscard]] const Macro& getMacro() const { return m_macro; }
+    [[nodiscard]] Macro& getMacro() { return m_macro; }
     Macro& macroData() { return m_macro; }
 
     void noteRngTypedInput() { m_rngTypedInput = true; }

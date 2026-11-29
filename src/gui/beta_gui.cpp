@@ -1329,10 +1329,11 @@ void drawNoClipSection(ImDrawList* draw, ImFont* mf, ImVec2 from, ImVec2 to, flo
             const bool stepperOn = fsActive;
             auto* engine = ReplayEngine::get();
             auto& bot = skk::skc::Bot::get();
-            const bool playbackOn = (gui.macroBotType == Gui::MacroBotType::SKC)
+            const bool playbackOn =
+                ((gui.macroBotType == Gui::MacroBotType::SKC)
                 ? (bot.getState() == skk::skc::State::Playback || bot.isPlaybackArmed() || bot.getPendingAction() == skk::skc::PendingAction::Play)
                 : (engine && (engine->engineMode == MODE_EXECUTE ||
-                              engine->pendingAction == ReplayEngine::PendingAction::Play));
+                              engine->pendingAction == ReplayEngine::PendingAction::Play)));
             const ImVec2 tPos(from.x, fy + (rowH - textH) * 0.5f);
             const float fsTitleW = df ? df->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "Frame Stepper").x : 0.0f;
             drawGradientText(draw, df, titleSize, tPos, "Frame Stepper",
@@ -1364,29 +1365,49 @@ void drawNoClipSection(ImDrawList* draw, ImFont* mf, ImVec2 from, ImVec2 to, flo
         {
             const float gap = 8.0f * k;
             const float inputW = 68.0f * k;
-            const float btnW = width - inputW - gap;
+            const float btnsTotalW = width - inputW - gap;
+            const float btnGap = 6.0f * k;
+            const float eachBtnW = (btnsTotalW - btnGap) * 0.5f;
             const float btnH = pillH;
             const float by = fy + (rowH - btnH) * 0.5f;
 
+            bool backHeld = false;
+            const bool backClicked =
+                buttonPrimary("##fs_step_back", ImVec2(from.x, by), ImVec2(eachBtnW, btnH),
+                              "<STEP", nullptr, ctrl && row3L, theme::Accent,
+                              theme::AccentLight, &backHeld);
+
+            const ImVec2 backMin(from.x, by);
+            const ImVec2 backMax(from.x + eachBtnW, by + btnH);
+            const bool cursorOverBack = ImGui::IsMouseHoveringRect(backMin, backMax, false);
+
             bool stepHeld = false;
+            const float stepX = from.x + eachBtnW + btnGap;
             const bool stepClicked =
-                buttonPrimary("##fs_step", ImVec2(from.x, by), ImVec2(btnW, btnH),
+                buttonPrimary("##fs_step_fwd", ImVec2(stepX, by), ImVec2(eachBtnW, btnH),
                               "STEP>", nullptr, ctrl && row3L, theme::Accent,
                               theme::AccentLight, &stepHeld);
 
-            const ImVec2 stepMin(from.x, by);
-            const ImVec2 stepMax(from.x + btnW, by + btnH);
+            const ImVec2 stepMin(stepX, by);
+            const ImVec2 stepMax(stepX + eachBtnW, by + btnH);
             const bool cursorOverStep = ImGui::IsMouseHoveringRect(stepMin, stepMax, false);
+
             const bool anyMouseDown = stepMouseButtonDown();
-            static bool prevStepMouseDown = false;
-            const bool rightOrLeftEdge = anyMouseDown && !prevStepMouseDown;
-            prevStepMouseDown = anyMouseDown;
+            static bool prevAnyMouseDown = false;
+            const bool rightOrLeftEdge = anyMouseDown && !prevAnyMouseDown;
+            prevAnyMouseDown = anyMouseDown;
+
+            if (backClicked || (rightOrLeftEdge && cursorOverBack && ctrl && row3L)) {
+                FrameStepper::get().stepBackward(0, true);
+            }
 
             if (stepClicked || (rightOrLeftEdge && cursorOverStep && ctrl && row3L)) {
                 FrameStepper::get().stepForward(0, true);
             }
 
-            if (stepHeld || (anyMouseDown && cursorOverStep && ctrl && row3L)) {
+            if (backHeld || (anyMouseDown && cursorOverBack && ctrl && row3L)) {
+                FrameStepper::get().setHoldState(true, false);
+            } else if (stepHeld || (anyMouseDown && cursorOverStep && ctrl && row3L)) {
                 FrameStepper::get().setHoldState(true, true);
             } else if (!FrameStepper::get().isKeyHeld()) {
                 FrameStepper::get().setHoldState(false, true);
@@ -1394,8 +1415,8 @@ void drawNoClipSection(ImDrawList* draw, ImFont* mf, ImVec2 from, ImVec2 to, flo
             registerStepperHoldProbe();
 
             float stepCountVal = static_cast<float>(FrameStepper::get().getStepCount());
-            if (numberField(mf, "##fs_step_count", ImVec2(from.x + btnW + gap, by), inputW,
-                            stepCountVal, 1.0f, 1000.0f, "", "%.0f", ctrl && row3L, 1.0f)) {
+            if (numberField(mf, "##fs_step_count", ImVec2(from.x + btnsTotalW + gap, by), inputW,
+                            stepCountVal, 1.0f, 100.0f, "", "%.0f", ctrl && row3L, 1.0f)) {
                 FrameStepper::get().setStepCount(static_cast<int>(std::round(stepCountVal)));
             }
 
@@ -1571,8 +1592,11 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
 
     const bool saveBusy = !isSkc && engine->macroSaveBusy();
     const bool idle = isSkc
-        ? (!recActive && !playActive && !renderBusy)
-        : (engine->engineMode == MODE_DISABLED && !renderBusy && !saveBusy && !recActive && !playActive);
+        ? (bot.getState() == skk::skc::State::Disabled && !bot.isPlaybackArmed() &&
+           bot.getPendingAction() == skk::skc::PendingAction::None)
+        : (engine->engineMode == MODE_DISABLED && !renderBusy && !saveBusy &&
+           engine->pendingAction == ReplayEngine::PendingAction::None &&
+           !engine->pendingPlaybackStart);
     const bool canClear = idle && !saveBusy && (hasInputs || gui.macroName[0] != '\0') && !listOpen;
 
     const bool stepperOn = FrameStepper::get().isEnabled();
@@ -1584,7 +1608,7 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
 
     if (transportButton(draw, "##beta_record", ImVec2(lx, y), ImVec2(tBtnW, tBtnH),
                         recActive ? "STOP" : "RECORD", recHint,
-                        !playActive && !renderBusy && !listOpen && !saveBusy && !stepperOn,
+                        !playActive && !renderBusy && !listOpen && !saveBusy,
                         TransportStyle::Lime, recActive,
                         recActive ? 1 : 0, k)) {
         if (isSkc) {
@@ -1634,7 +1658,7 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
     if (transportButton(draw, "##beta_play", ImVec2(lx + tBtnW + 12.0f * k, y),
                         ImVec2(tBtnW, tBtnH),
                         playActive ? "STOP" : "PLAY", playHint,
-                        !recActive && !renderBusy && !listOpen && !saveBusy && !stepperOn &&
+                        !recActive && !renderBusy && !listOpen && !saveBusy &&
                         (hasInputs || playActive),
                         TransportStyle::Dark,
                         playActive, playActive ? 1 : 2, k)) {
@@ -2191,8 +2215,8 @@ float drawWaveTrailSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const float y = top + 27.0f * k;
 
     const float rowsT = anim01(ImGui::GetID("##wt_rows"), on ? 1.0f : 0.0f, 11.0f);
-    const float rowsH = rowH * 5.0f + gap * 4.0f;
-    const float wtSeen = openT * (rowH + rowsT * rowsH);
+    const float subRowsH = (rowH + gap) * 4.0f;
+    const float wtSeen = openT * (rowH + rowsT * subRowsH);
     if (openT <= 0.001f || wtSeen <= 0.001f) return 27.0f * k;
     draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
                        ImVec2(gridTL.x + width + 12.0f * k, y + wtSeen + 12.0f * k), true);
@@ -4556,11 +4580,23 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
     }
 
     if (state().tab == Tab::Assist) {
-        const float bodyBot = max.y - kBodyPadBottom * k;
+        const float left = min.x + kBodyPadX * k;
+        const float viewTop = y;
+        const float viewBot = max.y - kBodyPadBottom * k;
         const float wtT = anim01(ImGui::GetID("##beta_wavetrail_open"),
                                  state().waveTrailOpen ? 1.0f : 0.0f, 11.0f);
-        drawWaveTrailSection(draw, ImVec2(min.x + kBodyPadX * k, y), width,
-                             y, bodyBot, k, wtT);
+
+        float curY = viewTop - state().bodyScroll;
+        draw->PushClipRect(ImVec2(left - 16.0f * k, viewTop - 16.0f * k),
+                           ImVec2(max.x + 16.0f * k, viewBot), true);
+
+        curY += drawWaveTrailSection(draw, ImVec2(left, curY), width,
+                                     curY, viewBot, k, wtT);
+
+        draw->PopClipRect();
+
+        applyBodyScroll(draw, min, max, viewTop, viewBot,
+                        (curY + state().bodyScroll) - viewTop, k);
         return;
     }
 

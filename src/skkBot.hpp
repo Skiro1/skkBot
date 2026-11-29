@@ -1167,7 +1167,12 @@ public:
             endLayer->removeFromParentAndCleanup(true);
         }
 
-        return armExecutionState();
+        const bool ok = armExecutionState();
+        if (ok) {
+            forceLayerSeeds();
+            applyVarianceOverrides();
+        }
+        return ok;
     }
 
     bool tryLivePlaybackTakeover(GJBaseGameLayer* playLayer);
@@ -1220,11 +1225,15 @@ public:
                     activeSk->persistenceAttempts.size(), activeSk->varianceOverrides.size());
             }
             auto& gui = ::skkbot2::gui::get();
-            if (gui.macroName[0] == '\0') {
+            std::string_view curName(gui.macroName);
+            constexpr std::string_view autoSuffix = "_autosave";
+            const bool endsWithAutosave = (curName.size() >= autoSuffix.size() &&
+                                           curName.substr(curName.size() - autoSuffix.size()) == autoSuffix);
+            if (gui.macroName[0] == '\0' || endsWithAutosave) {
                 const std::string autoName = ::skkbot2::autosave::skkAutosaveName();
                 if (!autoName.empty()) {
                     std::snprintf(gui.macroName, sizeof(gui.macroName), "%s", autoName.c_str());
-                    skkbot2::log::info("RECORD stop: empty macro name auto-filled from autosave ('{}')", autoName);
+                    skkbot2::log::info("RECORD stop: macro name auto-filled from autosave ('{}' -> '{}')", curName, autoName);
                 }
             }
         } else if (engineMode == MODE_EXECUTE && activeSk) {
@@ -1864,15 +1873,34 @@ bool syncAccuracyFromGame() {
         if (!activeSk) {
             return false;
         }
+        if (engineMode == MODE_EXECUTE || pendingPlaybackStart) {
+            return true;
+        }
         auto* playLayer = PlayLayer::get();
         if (!playLayer || !playLayer->m_level) {
             return false;
         }
         auto* level = playLayer->m_level;
-        if (activeSk->levelId > 0) {
-            return activeSk->levelId == static_cast<int32_t>(level->m_levelID);
+        if (activeSk->levelId > 0 && level->m_levelID > 0) {
+            if (activeSk->levelId == static_cast<int32_t>(level->m_levelID)) {
+                return true;
+            }
         }
-        return activeSk->levelName.empty() || activeSk->levelName == level->m_levelName.c_str();
+        if (activeSk->levelName.empty() || level->m_levelName.empty()) {
+            return true;
+        }
+        if (activeSk->levelName.size() == level->m_levelName.size()) {
+            bool eq = true;
+            for (size_t i = 0; i < activeSk->levelName.size(); ++i) {
+                if (std::tolower(static_cast<unsigned char>(activeSk->levelName[i])) !=
+                    std::tolower(static_cast<unsigned char>(level->m_levelName[i]))) {
+                    eq = false;
+                    break;
+                }
+            }
+            if (eq) return true;
+        }
+        return activeSk->levelName == level->m_levelName.c_str();
     }
 
     static constexpr uint64_t forcedAttemptSeed() {
@@ -1893,10 +1921,12 @@ bool syncAccuracyFromGame() {
         if (!activeSk) {
             return;
         }
+        const uint64_t seed = macroSetupSeed();
+        const uint64_t teleportSeed = skk::lcgAdvance(seed);
         if (engineMode == MODE_CAPTURE) {
             if (activeSkMatchesCurrentLevel()) {
                 if (activeSk->setupRngSeed == 0) {
-                    activeSk->setupRngSeed = forcedAttemptSeed();
+                    activeSk->setupRngSeed = seed;
                 }
                 if (auto* playLayer = PlayLayer::get()) {
                     if (auto* em = playLayer->m_effectManager) {
@@ -1905,13 +1935,14 @@ bool syncAccuracyFromGame() {
                         std::sort(activeSk->persistentItems.begin(), activeSk->persistentItems.end());
                     }
                 }
-                GameToolbox::fast_srand(activeSk->setupRngSeed);
+                GameToolbox::fast_srand(seed);
+                skk::pinTripleSeedAtReset(seed, teleportSeed);
             }
             return;
         }
-        if ((engineMode == MODE_EXECUTE || pendingPlaybackStart) &&
-            activeSk->setupRngSeed != 0 && activeSkMatchesCurrentLevel()) {
-            GameToolbox::fast_srand(activeSk->setupRngSeed);
+        if ((engineMode == MODE_EXECUTE || pendingPlaybackStart) && activeSkMatchesCurrentLevel()) {
+            GameToolbox::fast_srand(seed);
+            skk::pinTripleSeedAtReset(seed, teleportSeed);
         }
     }
 
@@ -1927,7 +1958,11 @@ bool syncAccuracyFromGame() {
         playLayer->m_randomSeed = seed;
         playLayer->m_replayRandSeed = seed;
         GameToolbox::fast_srand(seed);
-        skk::advRandomReseed(seed);
+        const uint64_t teleportSeed = skk::lcgAdvance(seed);
+        skk::pinTripleSeedAtReset(seed, teleportSeed);
+        const uint32_t advSeedSalt =
+            (activeSk && activeSk->rngSeed != 0) ? activeSk->rngSeed : rngSeedVal;
+        skk::advRandomReseedAt(advSeedSalt, playLayer->m_gameState.m_currentProgress);
     }
 
     void captureVarianceSnapshot() {

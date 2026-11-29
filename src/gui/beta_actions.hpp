@@ -281,41 +281,57 @@ inline bool loadMacroIntoMemory(std::string const& name,
         return false;
     }
 
+    std::string baseName = name;
+    std::string effectiveExt = forcedExt;
+    auto dotPos = baseName.find_last_of('.');
+    if (dotPos != std::string::npos && dotPos > 0) {
+        std::string candExt = baseName.substr(dotPos);
+        std::transform(candExt.begin(), candExt.end(), candExt.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (candExt == ".skk" || candExt == ".skc" || candExt == ".gdr2" || candExt == ".slc" ||
+            candExt == ".nhm" || candExt == ".xe" || candExt == ".re4" || candExt == ".ttrl" ||
+            candExt == ".echo" || candExt == ".ast" || candExt == ".gbr" || candExt == ".brrr") {
+            if (effectiveExt.empty()) effectiveExt = candExt;
+            baseName = baseName.substr(0, dotPos);
+        }
+    }
+
     namespace fs = std::filesystem;
     auto dir = skkbot2::paths::replays();
-    auto fileSkc = dir / skk::stringToPath(name + ".skc");
-    auto fileSkk = dir / skk::stringToPath(name + ".skk");
+    auto fileSkc = dir / skk::stringToPath(baseName + ".skc");
+    auto fileSkk = dir / skk::stringToPath(baseName + ".skk");
 
-    auto fileGdr2 = dir / skk::stringToPath(name + ".gdr2");
-    auto fileSlc = dir / skk::stringToPath(name + ".slc");
-    auto fileGbr = dir / skk::stringToPath(name + ".brrr");
-    auto fileGbrPlain = dir / skk::stringToPath(name + ".gbr");
-    auto fileNhm = dir / skk::stringToPath(name + ".nhm");
-    auto fileXe = dir / skk::stringToPath(name + ".xe");
-    auto fileRe4 = dir / skk::stringToPath(name + ".re4");
-    auto fileTtrl = dir / skk::stringToPath(name + ".ttrl");
-    auto fileEcho = dir / skk::stringToPath(name + ".echo");
-    auto fileAst = dir / skk::stringToPath(name + ".ast");
+    auto fileGdr2 = dir / skk::stringToPath(baseName + ".gdr2");
+    auto fileSlc = dir / skk::stringToPath(baseName + ".slc");
+    auto fileGbr = dir / skk::stringToPath(baseName + ".brrr");
+    auto fileGbrPlain = dir / skk::stringToPath(baseName + ".gbr");
+    auto fileNhm = dir / skk::stringToPath(baseName + ".nhm");
+    auto fileXe = dir / skk::stringToPath(baseName + ".xe");
+    auto fileRe4 = dir / skk::stringToPath(baseName + ".re4");
+    auto fileTtrl = dir / skk::stringToPath(baseName + ".ttrl");
+    auto fileEcho = dir / skk::stringToPath(baseName + ".echo");
+    auto fileAst = dir / skk::stringToPath(baseName + ".ast");
 
     auto& gui = skkbot2::gui::get();
     bool preferSkc = (gui.macroBotType == Gui::MacroBotType::SKC);
 
-if (!forcedExt.empty()) {
-        const bool isForeign = forcedExt == ".gdr2" || forcedExt == ".slc" ||
-                               forcedExt == ".nhm" || forcedExt == ".xe" ||
-                               forcedExt == ".re4" || forcedExt == ".ttrl" ||
-                                forcedExt == ".echo" ||
-                               forcedExt == ".ast" ||
-                               skk::gbr::looksLikeGbrByExtension(forcedExt);
-        if (forcedExt == ".skc" || isForeign) {
+    if (!effectiveExt.empty()) {
+        const bool isForeign = effectiveExt == ".gdr2" || effectiveExt == ".slc" ||
+                               effectiveExt == ".nhm" || effectiveExt == ".xe" ||
+                               effectiveExt == ".re4" || effectiveExt == ".ttrl" ||
+                               effectiveExt == ".echo" ||
+                               effectiveExt == ".ast" ||
+                               skk::gbr::looksLikeGbrByExtension(effectiveExt);
+        if (effectiveExt == ".skc" || isForeign) {
             gui.macroBotType = Gui::MacroBotType::SKC;
             Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));
             if (isForeign) {
-                return importForeignMacroIntoSkc(forcedExt, dir / skk::stringToPath(name + forcedExt), name);
+                return importForeignMacroIntoSkc(effectiveExt, dir / skk::stringToPath(baseName + effectiveExt), baseName);
             }
-            return skk::skc::Bot::get().load(dir / skk::stringToPath(name + ".skc"));
+            return skk::skc::Bot::get().load(dir / skk::stringToPath(baseName + ".skc"));
         }
-        std::unique_ptr<SkMacro> exact(SkMacro::loadFromPath(dir / skk::stringToPath(name + ".skk")));
+        std::unique_ptr<SkMacro> exact(SkMacro::loadFromPath(dir / skk::stringToPath(baseName + ".skk")));
         if (!exact) return false;
         gui.macroBotType = Gui::MacroBotType::SKK;
         Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));

@@ -237,7 +237,7 @@ public:
     AccuracyMode accuracyMode = AccuracyMode::Vanilla;
     bool platformerMode = false;
     bool twoPlayerMode = false;
-    bool rngLocked = false;
+    bool rngLocked = true;
     bool exactCbsTiming = false;
     SkFileFormat fileFormat = SkFileFormat::SKK3;
     uint64_t sourceFormatId = 0x00000000FFFF0003ull;

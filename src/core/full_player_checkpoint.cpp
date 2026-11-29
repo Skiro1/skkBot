@@ -391,9 +391,6 @@ FullPlayerCheckpoint FullPlayerCheckpoint::store(PlayerObject* p) {
     cp.jumpRelatedAC2 = p->m_jumpRelatedAC2;
     cp.stateJumpBuffered = p->m_stateJumpBuffered;
     cp.stateUnk = p->m_stateUnk;
-    cp.stateNoStickX = p->m_stateNoStickX;
-    cp.stateNoStickY = p->m_stateNoStickY;
-    cp.stateUnk2 = p->m_stateUnk2;
     cp.ringJumpRelated = p->m_usedRingThisStep;
     cp.unkA29 = p->m_unkA29;
     cp.unkA99 = p->m_unkA99;
@@ -583,9 +580,6 @@ void FullPlayerCheckpoint::apply(PlayerObject* p) const {
     p->m_jumpRelatedAC2 = jumpRelatedAC2;
     p->m_stateJumpBuffered = stateJumpBuffered;
     p->m_stateUnk = stateUnk;
-    p->m_stateNoStickX = stateNoStickX;
-    p->m_stateNoStickY = stateNoStickY;
-    p->m_stateUnk2 = stateUnk2;
     p->m_usedRingThisStep = ringJumpRelated;
     p->m_unkA29 = unkA29;
     p->m_unkA99 = unkA99;

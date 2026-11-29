@@ -848,9 +848,10 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 skk::applyRngBoundaryReseed(boundary.primary, boundary.teleport,
                                            seedSalt, boundary.progress);
                 skk::shakeStateSet(boundary.shake);
-                skkbot2::log::info("rng boundary applied: tick={} progress={} live(0x{:X},0x{:X}) shake=0x{:X}",
+                skkbot2::log::info("rng boundary applied: tick={} progress={} live(0x{:X},0x{:X}) shake=0x{:X} advBase={}",
                     boundary.tick, boundary.progress,
-                    boundary.primary, boundary.teleport, boundary.shake);
+                    boundary.primary, boundary.teleport, boundary.shake,
+                    skk::advRandomBase(seedSalt, boundary.progress));
                 ++engine->nextBoundaryIndex;
             }
         }

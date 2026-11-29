@@ -549,26 +549,22 @@ class $modify(SkcPlayLayer, PlayLayer) {
 
     void playEndAnimationToPos(cocos2d::CCPoint position) {
         PlayLayer::playEndAnimationToPos(position);
-
-        finishSkcEndAnimation("classic");
+        auto& bot = Bot::get();
+        if (bot.isRecording() || bot.isPlaying()) {
+            skkbot2::log::info("[SKC] end-anim started f={} mode={}",
+                FrameClock::get().getFrame(),
+                bot.isRecording() ? "RECORD" : "PLAY");
+        }
     }
 
     void playPlatformerEndAnimationToPos(cocos2d::CCPoint position, bool instant) {
         PlayLayer::playPlatformerEndAnimationToPos(position, instant);
-        finishSkcEndAnimation(instant ? "trigger-instant" : "trigger-bezier");
-    }
-
-    void finishSkcEndAnimation(char const* path) {
         auto& bot = Bot::get();
-        if (!bot.isRecording() && !bot.isPlaying()) return;
-
-        if (m_player1) m_player1->stopAllActions();
-        if (m_player2) m_player2->stopAllActions();
-
-        skkbot2::log::info("[SKC] end-anim canonized f={} mode={} path={}",
-            FrameClock::get().getFrame(),
-            bot.isRecording() ? "RECORD" : "PLAY", path);
-        levelComplete();
+        if (bot.isRecording() || bot.isPlaying()) {
+            skkbot2::log::info("[SKC] platformer end-anim started f={} mode={} instant={}",
+                FrameClock::get().getFrame(),
+                bot.isRecording() ? "RECORD" : "PLAY", instant);
+        }
     }
 
     void levelComplete() {
@@ -1262,6 +1258,13 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
                 command.m_timestamp = 0.0;
                 m_queuedButtons.push_back(command);
                 ++dispatched;
+
+                if (opt->button == 1 && opt->pressed) {
+                    auto* targetPlayer = opt->player2 ? m_player2 : m_player1;
+                    if (targetPlayer) {
+                        const auto p = targetPlayer->getPosition();
+                    }
+                }
 
                 if (bot.getInputIndex() <= kDispatchLogInputs) {
                     const auto pos =

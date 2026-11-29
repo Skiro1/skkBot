@@ -29,15 +29,28 @@ using namespace geode::prelude;
 
 namespace skk::trajectory {
 
-namespace {
-
 Settings g_settings;
 
 bool g_simulating = false;
 bool g_simDead = false;
 float g_dtStep = 1.0f / 240.0f;
 bool g_dtStepValid = false;
+
+bool isSimulating() { return g_simulating; }
+void setSimulating(bool v) { g_simulating = v; }
+bool isSimDead() { return g_simDead; }
+void setSimDead(bool v) { g_simDead = v; }
+Settings& settings() { return g_settings; }
+
+geode::Ref<PlayerObject> g_dummyJump = nullptr;
+geode::Ref<PlayerObject> g_dummyNormal = nullptr;
+
+PlayerObject* getDummyJump() { return g_dummyJump.data(); }
+PlayerObject* getDummyNormal() { return g_dummyNormal.data(); }
+
 void runSimulation(PlayLayer* layer);
+
+namespace {
 
 class TrajectoryDrawNode : public cocos2d::CCDrawNode {
 public:
@@ -68,8 +81,12 @@ public:
 };
 
 geode::Ref<TrajectoryDrawNode> g_drawNode = nullptr;
-geode::Ref<PlayerObject> g_dummyJump = nullptr;
-geode::Ref<PlayerObject> g_dummyNormal = nullptr;
+
+}
+
+bool hasDrawNode() {
+    return g_drawNode != nullptr;
+}
 
 float tickDelta(PlayLayer* layer) {
     if (g_dtStepValid && g_dtStep > 0.0f) {
@@ -281,9 +298,6 @@ void copyPlayerState(PlayerObject* from, PlayerObject* to) {
 
     to->m_stateOnGround = from->m_stateOnGround;
     to->m_stateUnk = from->m_stateUnk;
-    to->m_stateNoStickX = from->m_stateNoStickX;
-    to->m_stateNoStickY = from->m_stateNoStickY;
-    to->m_stateUnk2 = from->m_stateUnk2;
     to->m_stateBoostX = from->m_stateBoostX;
     to->m_stateBoostY = from->m_stateBoostY;
     to->m_maybeStateForce2 = from->m_maybeStateForce2;
@@ -410,9 +424,28 @@ void renderHitboxOutline(cocos2d::CCRect const& rect, cocos2d::ccColor4F const& 
     g_drawNode->drawPolygon(vertices, 4, {0.f, 0.f, 0.f, 0.f}, 0.25f, border);
 }
 
+void clearDrawing() {
+    if (g_drawNode) {
+        g_drawNode->clear();
+    }
+}
+
+void drawLine(const cocos2d::CCPoint& from, const cocos2d::CCPoint& to, float radius, const cocos2d::ccColor4F& color) {
+    if (g_drawNode) {
+        g_drawNode->drawSegment(from, to, radius, color);
+    }
+}
+
+void drawCross(const cocos2d::CCPoint& pos, float size, const cocos2d::ccColor4F& color) {
+    if (g_drawNode) {
+        g_drawNode->drawSegment({pos.x - size, pos.y - size}, {pos.x + size, pos.y + size}, 1.2f, color);
+        g_drawNode->drawSegment({pos.x - size, pos.y + size}, {pos.x + size, pos.y - size}, 1.2f, color);
+    }
+}
+
 
 void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourcePlayer,
-                  bool isJumpInput) {
+                  bool isJumpInput, bool isPlayer2 = false) {
     if (!layer || !simPlayer || !sourcePlayer || !g_drawNode) return;
 
     simPlayer->copyAttributes(sourcePlayer);
@@ -453,6 +486,12 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
     int effectiveIterations = std::max(1, iterations / stepMultiplier);
 
     cocos2d::ccColor4F lineColor = isJumpInput ? g_settings.jumpColor : g_settings.normalColor;
+    if (isPlayer2) {
+        lineColor.r *= 0.85f;
+        lineColor.g *= 0.85f;
+        lineColor.b *= 0.85f;
+        lineColor.a *= 0.65f;
+    }
 
     float effectiveDt = tickDelta(layer) * static_cast<float>(stepMultiplier);
 
@@ -471,8 +510,14 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
         g_drawNode->drawSegment(currentPos, simPlayer->getPosition(), 1.5f, lineColor);
     }
 
-    renderHitboxOutline(simPlayer->getObjectRect(), g_settings.hitboxColor);
-    renderHitboxOutline(simPlayer->getObjectRect(0.25f, 0.25f), g_settings.hitboxInnerColor);
+    cocos2d::ccColor4F border = g_settings.hitboxColor;
+    cocos2d::ccColor4F inner = g_settings.hitboxInnerColor;
+    if (isPlayer2) {
+        border.a *= 0.65f;
+        inner.a *= 0.65f;
+    }
+    renderHitboxOutline(simPlayer->getObjectRect(), border);
+    renderHitboxOutline(simPlayer->getObjectRect(0.25f, 0.25f), inner);
 }
 
 struct SimScope {
@@ -506,7 +551,6 @@ void runSimulation(PlayLayer* layer) {
         || !layer
         || skkbot2::render::Renderer::get().isRecording()
         || !layer->m_started
-        || layer->m_isPaused
         || layer->m_hasCompletedLevel
         || layer->m_levelEndAnimationStarted
         || !layer->m_player1
@@ -527,16 +571,19 @@ void runSimulation(PlayLayer* layer) {
             supLogged++;
             skkbot2::log::info(
                 "[TRAJ] suppressed #{}: layer={} recording={} "
-                "started={} paused={} completed={} endAnim={} p1={} dead={}",
+                "started={} completed={} endAnim={} p1={} dead={}",
                 supLogged, layer != nullptr,
                 skkbot2::render::Renderer::get().isRecording(),
                 layer ? layer->m_started : false,
-                layer ? layer->m_isPaused : false,
                 layer ? layer->m_hasCompletedLevel : false,
                 layer ? layer->m_levelEndAnimationStarted : false,
                 layer ? (layer->m_player1 != nullptr) : false,
                 layer && layer->m_player1 ? layer->m_player1->m_isDead : false);
         }
+        return;
+    }
+
+    if (layer->m_isPaused) {
         return;
     }
 
@@ -562,12 +609,12 @@ void runSimulation(PlayLayer* layer) {
 
     SimScope scope;
 
-    simulatePath(layer, g_dummyJump, layer->m_player1, true);
-    simulatePath(layer, g_dummyNormal, layer->m_player1, false);
+    simulatePath(layer, g_dummyJump, layer->m_player1, true, false);
+    simulatePath(layer, g_dummyNormal, layer->m_player1, false, false);
 
     if (layer->m_gameState.m_isDualMode && layer->m_player2) {
-        simulatePath(layer, g_dummyJump, layer->m_player2, true);
-        simulatePath(layer, g_dummyNormal, layer->m_player2, false);
+        simulatePath(layer, g_dummyJump, layer->m_player2, true, true);
+        simulatePath(layer, g_dummyNormal, layer->m_player2, false, true);
     }
 }
 
@@ -592,16 +639,6 @@ void reset() {
 
 }
 
-bool isSimulating() {
-    return g_simulating;
-}
-
-Settings& settings() {
-    return g_settings;
-}
-
-}
-
 
 class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
     struct Fields {
@@ -617,7 +654,6 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
-        m_fields.self();
         skk::trajectory::initForLayer(this);
 
         return true;
@@ -625,16 +661,16 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
 
     void resetLevel() {
         PlayLayer::resetLevel();
-        if (!skk::trajectory::g_drawNode || !skk::trajectory::g_dummyJump || !skk::trajectory::g_dummyNormal) {
+        if (!skk::trajectory::hasDrawNode() || !skk::trajectory::g_dummyJump || !skk::trajectory::g_dummyNormal) {
             skk::trajectory::initForLayer(this);
         }
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
-        if (object != m_anticheatSpike && skk::trajectory::g_simulating) {
-            if (player == skk::trajectory::g_dummyJump
-                || player == skk::trajectory::g_dummyNormal) {
-                skk::trajectory::g_simDead = true;
+        if (skk::trajectory::isSimulating()) {
+            if (player != this->m_player1 && player != this->m_player2) {
+                skk::trajectory::setSimDead(true);
+                if (player) player->m_isDead = true;
                 return;
             }
         }
@@ -649,7 +685,28 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
 
 class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (skk::trajectory::g_simulating) return false;
+        if (skk::trajectory::g_simulating) {
+            auto* pl = PlayLayer::get();
+            if (pl && player != pl->m_player1 && player != pl->m_player2) {
+                if (object) {
+                    auto const t = object->m_objectType;
+                    if (t == GameObjectType::YellowJumpPad || t == GameObjectType::PinkJumpPad ||
+                        t == GameObjectType::GravityPad || t == GameObjectType::RedJumpPad ||
+                        t == GameObjectType::SpiderPad ||
+                        t == GameObjectType::YellowJumpRing || t == GameObjectType::PinkJumpRing ||
+                        t == GameObjectType::GravityRing || t == GameObjectType::GreenRing ||
+                        t == GameObjectType::DropRing || t == GameObjectType::RedJumpRing ||
+                        t == GameObjectType::CustomRing || t == GameObjectType::DashRing ||
+                        t == GameObjectType::GravityDashRing || t == GameObjectType::SpiderOrb ||
+                        t == GameObjectType::TeleportOrb || t == GameObjectType::TeleportPortal ||
+                        t == GameObjectType::InverseGravityPortal || t == GameObjectType::NormalGravityPortal ||
+                        t == GameObjectType::GravityTogglePortal) {
+                        return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
+                    }
+                }
+            }
+            return false;
+        }
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
@@ -665,81 +722,33 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
         }
 
         if (skk::trajectory::g_settings.noCollisions) return;
-        if (!player || !objects || objectCount <= 0) return;
-
-        auto addCollisionObject = [](GameObject* obj, std::vector<GameObject*>& vec,
-                                     int& count, int& index) {
-            if (count < index) {
-                vec.at(count) = obj;
-            } else {
-                vec.push_back(obj);
-                index++;
-            }
-            count++;
-        };
-
-        cocos2d::CCRect const playerRect = player->getObjectRect();
-
-        for (int i = 0; i < objectCount; ++i) {
-            GameObject* object = objects->at(i);
-
-            if (!object || object->m_isGroupDisabled || object->m_isDisabled
-                || object == m_anticheatSpike) {
-                continue;
-            }
-
-            auto const type = object->m_objectType;
-
-            if (type == GameObjectType::Solid || type == GameObjectType::Breakable) {
-                addCollisionObject(object, m_solidCollisionObjects,
-                                   m_solidCollisionObjectsCount, m_solidCollisionObjectsIndex);
-                continue;
-            }
-
-            if (type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard) {
-                addCollisionObject(object, m_hazardCollisionObjects,
-                                   m_hazardCollisionObjectsCount, m_hazardCollisionObjectsIndex);
-                continue;
-            }
-
-            if (type == GameObjectType::Slope) {
-                cocos2d::CCRect const slopeRect = object->getObjectRect(2.0f, 2.0f);
-                if (!playerRect.intersectsRect(slopeRect)) continue;
-
-                bool const needsFix = !m_levelSettings->m_fixRadiusCollision
-                    || object->m_objectRadius <= 0.0;
-                if (object->m_shouldUseOuterOb && needsFix) {
-                    OBB2D* box = object->getOrientedBox();
-                    player->updateOrientedBox();
-
-                    OBB2D* playerBox = static_cast<GameObject*>(player)->getOrientedBox();
-                    if (!box->overlaps1Way(playerBox)) continue;
-                }
-
-                if (!player->m_isSideways) {
-                    player->collidedWithSlopeInternal(dt, object, false);
-                } else {
-                    player->handleRotatedCollisionInternal(
-                        dt, object, {0.0f, 0.0f, 0.0f, 0.0f}, false, false, true);
-                }
-            }
-        }
+        GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);
     }
 
     void flipGravity(PlayerObject* object, bool flip, bool noEffects) {
-        if (skk::trajectory::g_simulating) return;
+        if (skk::trajectory::g_simulating) {
+            auto* pl = PlayLayer::get();
+            if (pl && object != pl->m_player1 && object != pl->m_player2) {
+                GJBaseGameLayer::flipGravity(object, flip, true);
+            }
+            return;
+        }
         GJBaseGameLayer::flipGravity(object, flip, noEffects);
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* object) {
-        if (skk::trajectory::g_simulating) return;
+        if (skk::trajectory::g_simulating) {
+            auto* pl = PlayLayer::get();
+            if (pl && player != pl->m_player1 && player != pl->m_player2) {
+                GJBaseGameLayer::playerTouchedRing(player, object);
+            }
+            return;
+        }
         GJBaseGameLayer::playerTouchedRing(player, object);
     }
 
     void destroyObject(GameObject* object) {
-        if (skk::trajectory::g_simulating) {
-            if (object->m_objectType == GameObjectType::Breakable) return;
-        }
+        if (skk::trajectory::g_simulating) return;
         GJBaseGameLayer::destroyObject(object);
     }
 };
@@ -774,7 +783,13 @@ class $modify(SkkTrajectoryPlayerObject, PlayerObject) {
     }
 
     void ringJump(RingObject* object, bool skipCheck) {
-        if (skk::trajectory::g_simulating) return;
+        if (skk::trajectory::g_simulating) {
+            auto* pl = PlayLayer::get();
+            if (pl && this != pl->m_player1 && this != pl->m_player2) {
+                PlayerObject::ringJump(object, skipCheck);
+            }
+            return;
+        }
         PlayerObject::ringJump(object, skipCheck);
     }
 

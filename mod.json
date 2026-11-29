@@ -1,6 +1,6 @@
 {
-	"geode": "6.0.0-beta.1",
-	"version": "v0.1.5",
+	"geode": "6.1.0",
+	"version": "v0.1.6",
 	"gd": {
 		"win": "2.2091"
 	},
@@ -16,7 +16,14 @@
 	},
 	"resources": {
 		"files": [
-			"resources/font_main.ttf"
+			"resources/font_main.ttf",
+			"resources/0f SFX.mp3",
+			"resources/1f SFX.mp3",
+			"resources/2f SFX.mp3",
+			"resources/3f SFX.mp3",
+			"resources/4f SFX.mp3",
+			"resources/5f SFX.mp3",
+			"resources/6f SFX.mp3"
 		]
 	},
 	"tags": ["gameplay", "utility", "cheat"]

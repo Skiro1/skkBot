@@ -106,9 +106,6 @@ void bridgePlayerSeamState(PlayerObject& player,
     player.m_maybeIsBoosted = (snap.flags1 & (1ull << 44)) != 0;
     player.m_decreaseBoostSlide = (snap.flags1 & (1ull << 45)) != 0;
     player.m_stateUnk = snap.stateUnk;
-    player.m_stateNoStickX = snap.stateNoStickX;
-    player.m_stateNoStickY = snap.stateNoStickY;
-    player.m_stateUnk2 = snap.stateUnk2;
 
     player.m_jumpBuffered = (snap.flags1 & (1ull << 29)) != 0;
     player.m_wasJumpBuffered = (snap.flags1 & (1ull << 31)) != 0;

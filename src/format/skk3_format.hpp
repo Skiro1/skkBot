@@ -193,7 +193,7 @@ struct Macro {
     bool recordedFromStartPos = false;
     bool platformerMode = false;
     bool twoPlayerMode = false;
-    bool rngLocked = false;
+    bool rngLocked = true;
     bool macroConverted = false;
     bool stepClock = false;
     AccuracyMode accuracyMode = AccuracyMode::Vanilla;

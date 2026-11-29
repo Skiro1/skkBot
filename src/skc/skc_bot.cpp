@@ -433,11 +433,15 @@ void Bot::stop() {
             m_macro.rngJournal.empty() ? 0u : m_macro.rngJournal.back().frame,
             m_multiCommandFrames);
         auto& gui = skkbot2::gui::get();
-        if (gui.macroName[0] == '\0') {
+        std::string_view curName(gui.macroName);
+        constexpr std::string_view autoSuffix = "_autosave";
+        const bool endsWithAutosave = (curName.size() >= autoSuffix.size() &&
+                                       curName.substr(curName.size() - autoSuffix.size()) == autoSuffix);
+        if (gui.macroName[0] == '\0' || endsWithAutosave) {
             const std::string autoName = skkbot2::autosave::skcAutosaveName();
             if (!autoName.empty()) {
                 std::snprintf(gui.macroName, sizeof(gui.macroName), "%s", autoName.c_str());
-                skkbot2::log::info("[SKC] stop: empty macro name auto-filled from autosave ('{}')", autoName);
+                skkbot2::log::info("[SKC] stop: macro name auto-filled from autosave ('{}' -> '{}')", curName, autoName);
             }
         }
     }

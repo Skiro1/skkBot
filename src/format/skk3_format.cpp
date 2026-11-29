@@ -759,7 +759,7 @@ static std::vector<PerFrame> readPerFrameSectionV4(ReadContext& ctx, double base
     double tps = validTps(baseTps) ? baseTps : 240.0;
     double unit = 1.0 / tps;
     uint64_t count = readVarint(ctx);
-    if (ctx.failed || !checkCountFits(ctx, count, 11, error, "per-frame")) return {};
+    if (ctx.failed || count > 50'000'000ull || !checkCountFits(ctx, count, 0, error, "per-frame")) return {};
 
     std::vector<PerFrame> frames;
     frames.reserve(saneReserve(count, 1'000'000));

@@ -228,7 +228,8 @@ void refreshRngState(bool isLevelStart) {
             uint64_t teleportSeed = skk::lcgAdvance(computedSeed);
             skk::pinTripleSeedAtReset(computedSeed, teleportSeed);
 
-            skk::advRandomReseed(computedSeed);
+            skk::advRandomReseedAt(static_cast<uint32_t>(seedBase),
+                                   playLayer->m_gameState.m_currentProgress);
 
             skkbot2::log::info("rng lock armed: seedBase={} progress={} -> "
                 "primary=0x{:X} teleport=0x{:X}",
@@ -1481,7 +1482,7 @@ class $modify(MacroPlayLayer, PlayLayer) {
         }
 
         refreshRngState(true);
-        if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE) {
+        if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE || engine->pendingPlaybackStart) {
             engine->forceLayerSeeds();
         }
 
@@ -1817,10 +1818,17 @@ class $modify(MacroPlayLayer, PlayLayer) {
     }
 
     void updateAttempts() {
+        if (FrameStepper::get().isStepBackActive()) {
+            return;
+        }
         PlayLayer::updateAttempts();
     }
 
     void resetLevel() {
+        if (FrameStepper::get().isStepBackActive()) {
+            PlayLayer::resetLevel();
+            return;
+        }
         FrameStepper::get().onResetLevel();
         auto* engine = ReplayEngine::get();
         engine->clearFrameStepState();
@@ -1962,12 +1970,19 @@ class $modify(MacroPlayLayer, PlayLayer) {
             if (engine->rngLocked) {
                 skk::restoreTripleRng({ it->second.rng.fastRandState,
                     it->second.rng.teleportState });
-                engine->pendingRngBoundary.progress = it->second.tick;
+                const int boundaryProgress = checkpoint->m_gameState.m_currentProgress;
+                engine->pendingRngBoundary.progress = boundaryProgress;
                 engine->pendingRngBoundary.primary = it->second.rng.fastRandState;
                 engine->pendingRngBoundary.teleport = it->second.rng.teleportState;
-                skkbot2::log::debug("rng boundary: restore-latched triple (0x{:X},0x{:X})",
+                const uint32_t advSeedSalt =
+                    (engine->activeSk && engine->activeSk->rngSeed != 0)
+                        ? engine->activeSk->rngSeed : engine->rngSeedVal;
+                skk::advRandomReseedAt(advSeedSalt, boundaryProgress);
+                skkbot2::log::debug("rng boundary: restore-latched triple (0x{:X},0x{:X}) advBase={} progress={}",
                     engine->pendingRngBoundary.primary,
-                    engine->pendingRngBoundary.teleport);
+                    engine->pendingRngBoundary.teleport,
+                    skk::advRandomBase(advSeedSalt, boundaryProgress),
+                    boundaryProgress);
             }
 
             m_queuedButtons.clear();
@@ -2151,7 +2166,8 @@ class $modify(MacroPlayLayer, PlayLayer) {
             engine->markPersistencePlaybackDeathPending();
         }
 
-        if (shouldNoclipPlayer(this, player, engine) && !persistenceDeath) {
+        if (shouldNoclipPlayer(this, player, engine) &&
+            !persistenceDeath) {
             if (object == m_anticheatSpike) {
                 engine->clearFrameStepState();
                 const int32_t savedProgress = ssbProgressFixBegin();
