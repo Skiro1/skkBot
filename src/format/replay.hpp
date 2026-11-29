@@ -284,6 +284,8 @@ struct CheckpointStateBundle {
     uint8_t player1LatchMask = 0;
     uint8_t player2LatchMask = 0;
     std::vector<std::pair<uint16_t, float>> variance;
+    std::vector<GameObject*> calcNonEffectObjects;
+    int calcNonEffectObjectsSize = 0;
     std::vector<uint64_t> advRandStates;
     struct TimedAutoclickerPlayerState {
         bool holding = false;

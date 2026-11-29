@@ -1,3 +1,12 @@
+# v0.1.63 (2026-11-29)
+Practice checkpoint restore fix for SKC Record (Silicate parity).
+
+## Fixes
+- **Fixed object position after practice restore in SKC Record**: EMS persistent item count map (`m_persistentItemCountMap`) is now restored on practice checkpoint restore, matching Silicate's `applyCheckpoint`. Previously the map was captured in the snapshot but not applied, causing objects moved by triggers (especially Move + Random trigger combos) to end up in the wrong position after a practice restore during recording.
+- Reverted `brokenObjects` restore in SKC (stale pointers were breaking Record); kept for SKK where pointers stay valid.
+
+---
+
 # v0.1.62 (2026-11-29)
 Render throughput and stability update: faster CUDA/NVENC capture path, render stall diagnostics, and trajectory-sim safety hardening.
 

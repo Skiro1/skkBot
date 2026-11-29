@@ -40,6 +40,9 @@ public:
 
     void clear();
     void syncStoredCheckpoints(PlayLayer* playLayer);
+
+    void setSuppressTriggers(bool value) { m_suppressTriggers = value; }
+    bool isSuppressTriggers() const { return m_suppressTriggers; }
     [[nodiscard]] std::optional<uint32_t> frameFor(CheckpointObject* checkpoint) const;
 
     [[nodiscard]] uint32_t lastCheckpointFrame() const;
@@ -55,6 +58,7 @@ private:
     std::vector<CheckpointObject*> m_platformerCheckpoints;
     uint32_t m_seams = 0;
     uint64_t m_generation = 0;
+    bool m_suppressTriggers = false;
 };
 
 }

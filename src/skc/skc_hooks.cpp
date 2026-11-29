@@ -12,12 +12,14 @@
 #include "physics/step_grid_hooks.hpp"
 
 #include "skkBot.hpp"
+#include "core/broken_object_tracker.hpp"
 #include "render/renderer.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/binding/OBB2D.hpp>
 
@@ -709,7 +711,9 @@ class $modify(SkcPlayLayer, PlayLayer) {
         };
         if (m_isPlatformer) logLoad("BEFORE base");
 
+        PracticeFix::get().setSuppressTriggers(true);
         PlayLayer::loadFromCheckpoint(checkpoint);
+        PracticeFix::get().setSuppressTriggers(false);
         skkbot2::seam_probe::log("skc-after-vanilla-load", m_player1, 0.f,
             probeFrame ? static_cast<int>(*probeFrame) : -1);
         if (m_isPlatformer) logLoad("AFTER base");
@@ -756,6 +760,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
 
         sanitizeSeamQueueAfterReset(this, "loadFromCheckpoint");
     }
+
 
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {

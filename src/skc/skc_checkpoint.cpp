@@ -2,6 +2,7 @@
 
 #include "skc_bot.hpp"
 #include "skkBot.hpp"
+#include "core/broken_object_tracker.hpp"
 #include "core/checkpoint_handler.hpp"
 #include "core/game_object_physics_snapshot.hpp"
 #include "core/rng_lock.hpp"
@@ -426,6 +427,13 @@ std::optional<uint32_t> PracticeFix::apply(
     for (auto const& entry : state.variance) {
         if (entry.first < playLayer->m_varianceValues.size()) {
             playLayer->m_varianceValues[entry.first] = entry.second;
+        }
+    }
+
+    if (playLayer->m_effectManager) {
+        playLayer->m_effectManager->m_persistentItemCountMap.clear();
+        for (auto const& [id, count] : state.persistentItems) {
+            playLayer->m_effectManager->m_persistentItemCountMap[id] = count;
         }
     }
 

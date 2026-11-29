@@ -470,6 +470,9 @@ CheckpointStateBundle CheckpointStateManager::capture(
         ++varianceIndex;
     }
 
+    checkpoint.calcNonEffectObjects = playLayer->m_calcNonEffectObjects;
+    checkpoint.calcNonEffectObjectsSize = playLayer->m_calcNonEffectObjectsSize;
+
     auto* autoclicker = Autoclicker::get();
     checkpoint.timedAutoclickerActive = autoclicker->enabled && autoclicker->isTimedMode();
     checkpoint.timedAutoclicker[0] = {
@@ -710,6 +713,9 @@ void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointState
             playLayer->m_varianceValues[entry.first] = entry.second;
         }
     }
+
+    playLayer->m_calcNonEffectObjects = checkpoint.calcNonEffectObjects;
+    playLayer->m_calcNonEffectObjectsSize = checkpoint.calcNonEffectObjectsSize;
 
     auto* autoclicker = Autoclicker::get();
     if (checkpoint.timedAutoclickerActive) {
