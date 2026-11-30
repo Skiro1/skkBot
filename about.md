@@ -28,8 +28,8 @@ that replaces the cocos frontend of the old skkBot.
   - **Third-Party Formats (Playback only)**: Echo (`.echo`), Astral (`.ast`), GucciBot (`.gbr`), GDR2 (MegaHack, EclipseMenu) (`.gdr2`), GDH (`.re4`), Neverhook (`.nhm`), Silicate (`.slc`), ToastyReplay Lite (`.ttrl`), Xenon (`.xe`). External physics injection is safely ignored.
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
   **CUDA Zero-Copy Direct Interop** (zero-overhead VRAM -> NVENC transfer), **Fast Render mode**
-  (uncapped FPS, up to 1.28x realtime on 4K 130 Mbps),
-  improved NVENC throughput and render stall diagnostics,
+  (xdNako-style present skip, uncapped FPS),
+  improved NVENC throughput, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
   full encoder list (libx264, libx265, NVENC, AMF, QSV, AV1, VP9/VP8, MPEG-4, ProRes,
   MJPEG, ...), presets 144p–8K, 1–240 FPS, bitrate 5–300 Mbps, video + audio fade in/out,
   speedhack during render, live render monitor; audio AAC/MP3/Opus/Vorbis/

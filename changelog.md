@@ -1,3 +1,15 @@
+# v0.1.65 (2026-12-01)
+Fast Render throughput improvements and render audio NRT fixes (thanks to Silicate by peony for the audio reference).
+
+## Improvements
+- **Improved Fast Render throughput**: xdNako-style `pollEvents` skip in `CCDirector::drawScene` during Fast Render (most frames skip preview/swap; periodic present keeps the window alive). Removed extra fast `mainLoop` iterations that caused high `driveHz` and mostly-empty drive batches.
+- **Render stall detection fix**: ring-full encoder stall abort is now wall-clock based (30s real time) instead of hit-count based, preventing false first-render aborts at high driveHz.
+
+## Fixes
+- **Fixed render audio A/V stability (Silicate-style NRT)**: FMOD render pump is driven by video PTS; production uses `fmodTime - pumpedSeconds()` so encoder lag does not starve mixer output. Treats `musicID 0` as valid and narrows pre-first-frame GD music reset guards, fixing cases with missing/late/double-start audio and drift/stutter.
+
+---
+
 # v0.1.64 (2026-11-30)
 Render audio stability fixes (musicID 0 kick, mixer over-production, music channel lag).
 

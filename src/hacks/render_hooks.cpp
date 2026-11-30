@@ -12,14 +12,10 @@
 #include <Geode/loader/Tulip.hpp>
 #include <Geode/utils/addresser.hpp>
 #include <Geode/modify/CCDirector.hpp>
+#include <Geode/modify/CCDisplayLinkDirector.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-
-#ifdef GEODE_IS_WINDOWS
-#  define WIN32_LEAN_AND_MEAN
-#  include <Windows.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -67,7 +63,7 @@ double musicPositionSeconds() {
         return -1.0;
     }
     FMOD::Channel* chan = nullptr;
-    if (s_lastMusicId >= 0) {
+    if (s_lastMusicId > 0) {
         const int chanId = audio->getMusicChannelID(s_lastMusicId);
         if (chanId >= 0) {
             chan = audio->channelForChannelID(chanId);
@@ -153,24 +149,19 @@ void FMODSystemUpdateHook(FMOD::System* self) {
     if (!ac.shouldUpdateFmod()) {
         return;
     }
-    static bool s_loggedRecheckFix = false;
-    if (!s_loggedRecheckFix) {
-        s_loggedRecheckFix = true;
-        skkbot2::log::info("[RENDER] FMOD hook: recheck+maxSamples fix active");
-    }
     unsigned int bufferLength = 0;
     int bufferCount = 0;
     self->getDSPBufferSize(&bufferLength, &bufferCount);
     if (bufferLength == 0) {
         bufferLength = 1024;
     }
-    const double initialRequiredDt = std::max(ac.fmodTime() - ac.time(), 0.0);
-    const int maxSamples = static_cast<int>(
-        initialRequiredDt * static_cast<double>(ac.sampleRate()));
+    const double requiredDt = std::max(ac.fmodTime() - ac.pumpedSeconds(), 0.0);
+    const int maxSamplesThisCall = std::max(static_cast<int>(bufferLength) * 64,
+                                            ac.sampleRate());
+    int requiredSamples = static_cast<int>(std::llround(requiredDt * static_cast<double>(ac.sampleRate())));
+    if (requiredSamples > maxSamplesThisCall) requiredSamples = maxSamplesThisCall;
     int processedSamples = 0;
-    while (processedSamples < 1000000 && processedSamples < maxSamples) {
-        const double requiredDt = std::max(ac.fmodTime() - ac.time(), 0.0);
-        if (requiredDt <= 0.0) break;
+    while (requiredSamples > processedSamples && processedSamples < 2000000) {
         self->update();
         processedSamples += static_cast<int>(bufferLength);
     }
@@ -179,6 +170,30 @@ void FMODSystemUpdateHook(FMOD::System* self) {
 
 }
 }
+
+class $modify(CCDisplayLinkDirector) {
+    static inline bool s_mainLoopInstalledLogged = false;
+    static inline bool s_fastMainLoopLogged = false;
+
+    $override
+    void mainLoop() {
+        if (!s_mainLoopInstalledLogged) {
+            s_mainLoopInstalledLogged = true;
+            skkbot2::log::info("[RENDER] mainLoop hook installed");
+        }
+        auto& renderer = skkbot2::render::Renderer::get();
+        if (!renderer.isRecording() || !renderer.isFastRender()) {
+            s_fastMainLoopLogged = false;
+            CCDisplayLinkDirector::mainLoop();
+            return;
+        }
+        if (!s_fastMainLoopLogged) {
+            s_fastMainLoopLogged = true;
+            skkbot2::log::info("[RENDER] fast mainLoop enabled (experimental)");
+        }
+        CCDisplayLinkDirector::mainLoop();
+    }
+};
 
 class $modify(CCDirector) {
     $override
@@ -218,14 +233,28 @@ class $modify(CCDirector) {
         renderer.drive(pl, [this](float physicsDt) {
             this->m_pScheduler->update(physicsDt);
         });
-        renderer.drawPreview();
-        const double viewT0 = skkbot2::render::Renderer::nowWall();
-        static double s_lastFastSwap = 0.0;
-        bool doSwap = true;
         if (renderer.isFastRender()) {
-            doSwap = (viewT0 - s_lastFastSwap) >= 0.25;
-        }
-        if (doSwap) {
+            static double s_lastFastPresent = 0.0;
+            const double now = skkbot2::render::Renderer::nowWall();
+            if (s_lastFastPresent <= 0.0 || (now - s_lastFastPresent) >= 0.5) {
+                renderer.drawPreview();
+                const double viewT0 = skkbot2::render::Renderer::nowWall();
+                renderer.useWindowViewForUi();
+                renderer.noteStage(skkbot2::render::Renderer::nowWall() - viewT0,
+                                   skkbot2::render::Renderer::Stage::ViewUi);
+                const double swapT0 = skkbot2::render::Renderer::nowWall();
+                this->m_pobOpenGLView->swapBuffers();
+                renderer.noteStage(skkbot2::render::Renderer::nowWall() - swapT0,
+                                   skkbot2::render::Renderer::Stage::Swap);
+                s_lastFastPresent = now;
+            } else {
+                this->m_pobOpenGLView->pollEvents();
+                renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::ViewUi);
+                renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::Swap);
+            }
+        } else {
+            renderer.drawPreview();
+            const double viewT0 = skkbot2::render::Renderer::nowWall();
             renderer.useWindowViewForUi();
             renderer.noteStage(skkbot2::render::Renderer::nowWall() - viewT0,
                                skkbot2::render::Renderer::Stage::ViewUi);
@@ -233,17 +262,6 @@ class $modify(CCDirector) {
             this->m_pobOpenGLView->swapBuffers();
             renderer.noteStage(skkbot2::render::Renderer::nowWall() - swapT0,
                                skkbot2::render::Renderer::Stage::Swap);
-            s_lastFastSwap = viewT0;
-        } else {
-            renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::ViewUi);
-            renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::Swap);
-#ifdef GEODE_IS_WINDOWS
-            MSG msg;
-            while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessage(&msg);
-            }
-#endif
         }
         renderer.noteStage(skkbot2::render::Renderer::nowWall() - frameT0,
                            skkbot2::render::Renderer::Stage::Frame);
@@ -362,10 +380,8 @@ class $modify(FMODAudioEngine) {
             if (!ac.shouldUpdateFmod()) {
                 return;
             }
-            ac.noteFmodEngineUpdate();
             ac.addFmodTime(dt);
             FMODAudioEngine::update(dt);
-            this->m_allAudioPaused = false;
             return;
         }
         FMODAudioEngine::update(dt);
@@ -403,6 +419,11 @@ class $modify(FMODAudioEngine) {
 
     $override
     void setMusicTimeMS(unsigned int time, bool dontWait, int musicID) {
+        auto& r = skkbot2::render::Renderer::get();
+        if (r.preFirstFrame() && time == 0 && !r.internalMusicSeek()) {
+            traceMusicStart("setMusicTimeMS[suppressed-pre-first-frame]", static_cast<unsigned int>(musicID), time);
+            return;
+        }
         g_lastSongTimeMS = time;
         g_haveSongTime = true;
         traceMusicStart("setMusicTimeMS", static_cast<unsigned int>(musicID), time);

@@ -43,11 +43,11 @@ class AudioCapture {
 
     bool shouldUpdateFmod() const { return m_shouldUpdateFmod; }
     double fmodTime() const { return m_fmodTime; }
+    double pumpedSeconds() const {
+        return m_sampleRate > 0 ? static_cast<double>(m_pumped) / static_cast<double>(m_sampleRate) : 0.0;
+    }
     double time() const { return m_time.load(std::memory_order_acquire); }
     void addFmodTime(double dt) { m_fmodTime += dt; }
-    void noteFmodEngineUpdate() { ++m_fmodUpdateCalls; }
-    int fmodUpdateCalls() const { return m_fmodUpdateCalls; }
-    void resetFmodUpdateCalls() { m_fmodUpdateCalls = 0; }
     void onPumped(int samples) { m_pumped += samples; }
 
     void pump(double levelTime);
@@ -77,6 +77,8 @@ class AudioCapture {
     size_t drain(std::vector<float>& accum, int frameSize,
                  const std::function<void(const float* block, int64_t pts)>&
                      sink);
+
+    void discardPending();
 
    private:
     static FMOD_RESULT F_CALLBACK
@@ -125,12 +127,12 @@ class AudioCapture {
     int64_t m_rmsLastLog = 0;
 
     bool m_shouldUpdateFmod = false;
-    int m_fmodUpdateCalls = 0;
     double m_fmodTime = 0.0;
     std::atomic<double> m_time{0.0};
     double m_lastLevelTime = 0.0;
     bool m_seedWarned = false;
 
+    bool anchored() const { return m_anchored; }
     bool m_anchored = false;
     double m_prerollEnd = 0.0;
     std::atomic<int64_t> m_discardedSamples{0};

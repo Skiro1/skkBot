@@ -87,6 +87,9 @@ class Renderer {
     void noteMusicRestartFired() { m_audioKickResolved = true; }
 
     bool isRecording() const { return mRecording.load(); }
+    bool preFirstFrame() const { return mRecording.load() && mLastPts < 0; }
+    bool internalMusicSeek() const { return m_internalMusicSeek; }
+    void setInternalMusicSeek(bool v) { m_internalMusicSeek = v; }
 
     bool levelPauseLogged() const { return mLevelPauseLogged; }
     void noteLevelPaused();
@@ -165,6 +168,7 @@ private:
     void audioEncodePending();
     void writeAudioBlock(const float* block, int64_t pts);
     void logAvSync(GJBaseGameLayer* layer);
+    void logPerfSnapshot(GJBaseGameLayer* layer);
     void flushAudio();
     void freeAudio();
 
@@ -199,6 +203,7 @@ private:
     uint64_t mPostMacroTicks = 0;
     uint32_t mGrabFailStreak = 0;
     uint32_t mRingFullFrames = 0;
+    double mRingFullSinceS = 0.0;
     uint32_t mPboGateFrames = 0;
 
     uint64_t mBatchCalls = 0;
@@ -272,10 +277,6 @@ private:
     double m_audioFadeOutSec = 0.0;
     double m_audioFadeOutRemain = 0.0;
     int m_audioFadeDiag = 0;
-    int64_t m_lastAudioBlockPts = -1;
-    uint64_t m_lastAudioBlockHash = 0;
-    bool m_lastAudioBlockHashValid = false;
-    int m_audioBlockAnomalyCount = 0;
     std::string m_audioCodecUsed;
     float m_musicVolume = 1.0f;
     float m_sfxVolume = 1.0f;
@@ -290,6 +291,18 @@ private:
     double m_encSwsMs = 0.0;
     double m_encSendMs = 0.0;
     double m_encDrainMs = 0.0;
+    double m_encAudioMs = 0.0;
+    double m_encWaitMs = 0.0;
+    double m_encCudaCopyMs = 0.0;
+    uint64_t m_encCudaFrames = 0;
+    double m_perfLastLogS = 0.0;
+    uint64_t m_perfLastCaptured = 0;
+    uint64_t m_perfLastEncoded = 0;
+    uint64_t m_perfLastDriveCalls = 0;
+    uint64_t m_perfLastStepCount = 0;
+    double m_perfLastStageMs[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    double m_perfLastGrabMs = 0.0;
+    uint64_t m_perfLastGrabN = 0;
     int64_t m_encEagain = 0;
     int m_stageN = 0;
 
@@ -307,6 +320,7 @@ private:
     bool m_avSyncHasPrev = false;
     bool m_audioKickUnknown = false;
     bool m_audioKickResolved = false;
+    bool m_internalMusicSeek = false;
     uint64_t m_audioPackets = 0;
     int m_audioSampleRate = 0;
     int m_audioChannels = 2;

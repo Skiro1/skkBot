@@ -185,7 +185,7 @@ void AudioCapture::detach() {
             "[RENDER] audio summary: {} samples, avg level {:+.1f} dB{}",
             m_rmsSamples, db,
             db < -70.0
-                ? " (SILENT вЂ” the game's mixer produced no sound during the "
+                ? " (SILENT ╨▓╨ВтАЭ the game's mixer produced no sound during the "
                   "render: muted music/SFX or nothing was playing)"
                 : "");
     }
@@ -215,37 +215,71 @@ void AudioCapture::anchorAt(double levelTime, double trackPositionSeconds) {
         "footage starts at", levelTime, track, m_prerollEnd);
 }
 
+void AudioCapture::discardPending() {
+    if (!m_active) return;
+    std::lock_guard<std::mutex> lk(m_pcmMu);
+    m_pcm.clear();
+    m_pumped = 0;
+    m_pumpedConsumed.store(0, std::memory_order_relaxed);
+    m_discardedSamples.store(0, std::memory_order_relaxed);
+    m_time.store(0.0, std::memory_order_release);
+    m_fmodTime = 0.0;
+    m_lastLevelTime = 0.0;
+    m_anchored = false;
+    m_prerollEnd = 0.0;
+    m_seedWarned = false;
+    if (m_master) {
+        unsigned long long clock = 0;
+        unsigned long long parent = 0;
+        if (m_master->getDSPClock(&clock, &parent) == FMOD_OK) {
+            m_masterClockBase = clock;
+        }
+    }
+    m_monRead.store(0, std::memory_order_relaxed);
+    m_monWrite.store(0, std::memory_order_relaxed);
+    std::fill(m_monitorRing.begin(), m_monitorRing.end(), 0.0f);
+    skkbot2::log::info("[RENDER] audio: discarded pre-start capture, timeline reset");
+}
+
 void AudioCapture::pump(double levelTime) {
     if (!m_active) {
         return;
     }
-    const double dt = levelTime - m_lastLevelTime;
-    if (dt <= 0.0) {
+    if (levelTime <= m_lastLevelTime) {
         return;
-    }
-    if (dt > 1.0 && m_seedWarned == false) {
-        m_seedWarned = true;
-        skkbot2::log::error(
-            "[RENDER] pump dt anomaly: {:.3f}s in one update "
-            "(lastLevelTime={:.3f} -> levelTime={:.3f}) - the mixer will "
-            "race, the track will run ahead of the footage",
-            dt, m_lastLevelTime, levelTime);
     }
 
     if (!m_anchored) {
         anchorAt(levelTime, 0.0);
     }
 
+    constexpr double kMaxStep = 1.0 / 60.0;
+    const int64_t targetPumped = static_cast<int64_t>(
+        std::llround(levelTime * static_cast<double>(m_sampleRate)));
+    int guard = 0;
+    while (m_lastLevelTime + 1e-9 < levelTime && guard++ < 10000) {
+        double dt = levelTime - m_lastLevelTime;
+        if (dt > kMaxStep) dt = kMaxStep;
+        m_lastLevelTime += dt;
+        m_shouldUpdateFmod = true;
+        FMODAudioEngine::get()->update(static_cast<float>(dt));
+        m_shouldUpdateFmod = false;
+    }
+    while (m_lastLevelTime + 1e-9 < levelTime) {
+        double dt = std::min(kMaxStep, levelTime - m_lastLevelTime);
+        m_lastLevelTime += dt;
+        m_shouldUpdateFmod = true;
+        FMODAudioEngine::get()->update(static_cast<float>(dt));
+        m_shouldUpdateFmod = false;
+    }
     m_lastLevelTime = levelTime;
-    m_fmodUpdateCalls = 0;
-    m_shouldUpdateFmod = true;
-    FMODAudioEngine::get()->update(static_cast<float>(dt));
-    m_shouldUpdateFmod = false;
-    if (m_fmodUpdateCalls > 1) {
-        skkbot2::log::warn(
-            "[RENDER] audio pump: FMODAudioEngine::update called {} times for "
-            "one pump dt={:.4f}s (levelTime={:.3f}) - extra fmodTime advance risk",
-            m_fmodUpdateCalls, dt, levelTime);
+    m_fmodTime = levelTime;
+
+    int produceGuard = 0;
+    while (m_pumped < targetPumped && produceGuard++ < 8192) {
+        m_shouldUpdateFmod = true;
+        FMODAudioEngine::get()->update(0.0f);
+        m_shouldUpdateFmod = false;
     }
 
     if (m_monitorSystem) {
@@ -454,21 +488,22 @@ void AudioCapture::onData(const float* data, unsigned int samples,
 
 
 void AudioCapture::setMonitorEnabled(bool on) {
-    if (m_monitorEnabled == on) {
+    if (!on) {
+        m_monitorEnabled = false;
+        if (m_active) shutdownMonitor();
         return;
     }
-    m_monitorEnabled = on;
+    m_monitorEnabled = true;
     if (!m_active) {
         return;
     }
-    if (on) {
-        if (!initMonitor()) {
-            skkbot2::log::warn(
-                "[RENDER] monitor: FMOD system unavailable - live monitor off");
-            m_monitorEnabled = false;
-        }
-    } else {
-        shutdownMonitor();
+    if (m_monitorSystem) {
+        return;
+    }
+    if (!initMonitor()) {
+        skkbot2::log::warn(
+            "[RENDER] monitor: FMOD system unavailable - live monitor off");
+        m_monitorEnabled = false;
     }
 }
 

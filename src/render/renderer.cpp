@@ -1288,10 +1288,6 @@ bool Renderer::setupAudioStream() {
     m_audioPackets = 0;
     m_audioAccum.clear();
     m_audioFadeDiag = 0;
-    m_lastAudioBlockPts = -1;
-    m_lastAudioBlockHash = 0;
-    m_lastAudioBlockHashValid = false;
-    m_audioBlockAnomalyCount = 0;
     skkbot2::log::info(
         "[RENDER] audio stream: {} @ {} kbps, {} Hz x {} ch ({} fps codec) "
         "fade: in={:.1f}s out={:.1f}s",
@@ -1305,6 +1301,64 @@ void Renderer::audioPump(double levelTime) {
         return;
     }
     AudioCapture::get().pump(levelTime);
+}
+
+void Renderer::logPerfSnapshot(GJBaseGameLayer* ) {
+    if (mFps <= 0 || mLastPts < 0) return;
+    const int64_t step = std::max<int64_t>(1, static_cast<int64_t>(mFps) * 2);
+    if (mLastPts % step != 0) return;
+    const double now = nowS();
+    if (m_perfLastLogS > 0.0 && (now - m_perfLastLogS) < 0.5) return;
+
+    const auto captured = mCapturedFrames.load();
+    const auto encoded = mEncodedFrames.load();
+    const double dtWall = m_perfLastLogS > 0.0 ? (now - m_perfLastLogS) : 0.0;
+    const uint64_t dCaptured = captured - m_perfLastCaptured;
+    const uint64_t dEncoded = encoded - m_perfLastEncoded;
+    const uint64_t dDrive = m_driveCalls - m_perfLastDriveCalls;
+    const uint64_t dSteps = m_stepCount - m_perfLastStepCount;
+    const double dGrabMs = m_grabMs - m_perfLastGrabMs;
+    const uint64_t dGrabN = m_grabN - m_perfLastGrabN;
+
+    double dStageMs[7] = {};
+    for (int i = 0; i < 7; ++i) {
+        dStageMs[i] = m_stageMs[i] - m_perfLastStageMs[i];
+        m_perfLastStageMs[i] = m_stageMs[i];
+    }
+
+    size_t qDepth = 0;
+    {
+        std::lock_guard lk(m_qMu);
+        qDepth = (m_wr + RING_SIZE - m_rd) % RING_SIZE;
+    }
+
+    const double denom = dCaptured > 0 ? static_cast<double>(dCaptured) : 1.0;
+    const double driveHz = dtWall > 0.0 ? static_cast<double>(dDrive) / dtWall : 0.0;
+    const double capFps = dtWall > 0.0 ? static_cast<double>(dCaptured) / dtWall : 0.0;
+    const double encFps = dtWall > 0.0 ? static_cast<double>(dEncoded) / dtWall : 0.0;
+
+    skkbot2::log::info(
+        "[RENDER] perf: t={:.1f}s dt={:.2f}s cap={} enc={} capFps={:.1f} "
+        "encFps={:.1f} driveHz={:.1f} steps={} batch={} fast={} "
+        "q={}/{} pboGate={} grabAvg={:.2f}ms "
+        "stageMs/f: drive={:.3f} sim={:.3f} grab={:.3f} preview={:.3f} "
+        "viewUi={:.3f} swap={:.3f} frame={:.3f} outside={:.3f}",
+        static_cast<double>(mLastPts) / mFps, dtWall, dCaptured, dEncoded, capFps,
+        encFps, driveHz, dSteps, m_batchLimit, m_fastRender ? "on" : "off",
+        qDepth, RING_SIZE, mPboGateFrames,
+        dGrabN > 0 ? dGrabMs / dGrabN : 0.0,
+        dStageMs[0] / denom, dStageMs[1] / denom, dStageMs[2] / denom,
+        dStageMs[3] / denom, dStageMs[4] / denom, dStageMs[5] / denom,
+        dStageMs[6] / denom,
+        std::max(0.0, (dtWall * 1000.0 / denom) - dStageMs[6] / denom - dStageMs[2] / denom));
+
+    m_perfLastLogS = now;
+    m_perfLastCaptured = captured;
+    m_perfLastEncoded = encoded;
+    m_perfLastDriveCalls = m_driveCalls;
+    m_perfLastStepCount = m_stepCount;
+    m_perfLastGrabMs = m_grabMs;
+    m_perfLastGrabN = m_grabN;
 }
 
 void Renderer::logAvSync(GJBaseGameLayer* layer) {
@@ -1355,15 +1409,11 @@ void Renderer::logAvSync(GJBaseGameLayer* layer) {
             ? "  << audio kick was UNKNOWN and the deferred restart fired"
             : "  << audio kick UNKNOWN, deferred restart never fired";
     }
-    const double trackT = musicPositionSeconds();
-    const double fmodT = ac.fmodTime();
-    const double encTime = ac.time();
     skkbot2::log::info(
         "[RENDER] av-sync: video={:.3f}s sim={:+.3f}s audio={:.3f}s "
-        "mixer={:.3f}s preroll={:.3f}s track={:.3f}s fmodT={:.3f}s encT={:.3f}s "
-        "drift(audio-video)={:+.3f}s drift(sim-video)={:+.3f}s content={:.3f}x{}",
-        videoT, simT, audioT, mixT, pre, trackT, fmodT, encTime, drift,
-        simT - videoT, contentSpeed, contentNote);
+        "mixer={:.3f}s preroll={:.3f}s drift(audio-video)={:+.3f}s "
+        "drift(sim-video)={:+.3f}s content={:.3f}x{}", videoT, simT, audioT,
+        mixT, pre, drift, simT - videoT, contentSpeed, contentNote);
     if (std::abs(drift) > 0.25) {
         skkbot2::log::warn(
             "[RENDER] av-sync: audio and video drifted apart by {:+.3f}s at "
@@ -1374,6 +1424,10 @@ void Renderer::logAvSync(GJBaseGameLayer* layer) {
 
 void Renderer::audioEncodePending() {
     if (!m_audioCtx || !m_audioPkt) {
+        return;
+    }
+    if (mLastPts < 0) {
+        m_audioAccum.clear();
         return;
     }
     const int frameSize =
@@ -1391,34 +1445,6 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
     }
     const int frameSize =
         m_audioCtx->frame_size > 0 ? m_audioCtx->frame_size : 1024;
-
-    {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(block);
-        const size_t nbytes = static_cast<size_t>(frameSize) * 2 * sizeof(float);
-        uint64_t h = 1469598103934665603ull;
-        for (size_t i = 0; i < nbytes; ++i) {
-            h ^= bytes[i];
-            h *= 1099511628211ull;
-        }
-        const bool sameHash = m_lastAudioBlockHashValid && h == m_lastAudioBlockHash;
-        const bool badPts = m_lastAudioBlockPts >= 0 &&
-                            pts != m_lastAudioBlockPts + frameSize;
-        if ((sameHash || badPts) && m_audioBlockAnomalyCount < 200) {
-            ++m_audioBlockAnomalyCount;
-            skkbot2::log::warn(
-                "[RENDER] audio-block anomaly: pts={} expected={} sameHash={} "
-                "hash={:016x} prevHash={:016x} frameSize={} t={:.3f}s",
-                pts,
-                m_lastAudioBlockPts >= 0 ? m_lastAudioBlockPts + frameSize : -1,
-                sameHash ? 1 : 0,
-                h, m_lastAudioBlockHash, frameSize,
-                m_audioSampleRate > 0
-                    ? static_cast<double>(pts) / m_audioSampleRate : 0.0);
-        }
-        m_lastAudioBlockPts = pts;
-        m_lastAudioBlockHash = h;
-        m_lastAudioBlockHashValid = true;
-    }
 
     double gain = 1.0;
     if (m_audioFadeInSec > 0.0 && m_audioSampleRate > 0) {
@@ -1541,10 +1567,6 @@ void Renderer::freeAudio() {
     m_audioCodec = nullptr;
     m_audioStream = nullptr;
     m_audioAccum.clear();
-    m_lastAudioBlockPts = -1;
-    m_lastAudioBlockHash = 0;
-    m_lastAudioBlockHashValid = false;
-    m_audioBlockAnomalyCount = 0;
 }
 
 bool Renderer::begin(PlayLayer* layer) {
@@ -1636,6 +1658,7 @@ bool Renderer::begin(PlayLayer* layer) {
     m_avSyncPrevSim = 0.0;
     if (auto* pl = PlayLayer::get()) {
 if (pl->m_musicPrepared) {
+        pl->startMusic();
         if (auto* engine = FMODAudioEngine::get()) {
             const int musicId = getLastMusicId();
             if (musicId < 0) {
@@ -1732,6 +1755,7 @@ if (pl->m_musicPrepared) {
     mLastFramed = 0;
     mGrabFailStreak = 0;
     mRingFullFrames = 0;
+    mRingFullSinceS = 0.0;
     mTrailerRemain = std::max(kTrailerHold, m_fadeOutSeconds);
     m_audioFadeOutRemain = std::max(kTrailerHold, m_audioFadeOutSec);
     m_pendingFrame = false;
@@ -1773,6 +1797,16 @@ if (pl->m_musicPrepared) {
     for (double& v : m_stageMs) {
         v = 0.0;
     }
+    m_perfLastLogS = 0.0;
+    m_perfLastCaptured = 0;
+    m_perfLastEncoded = 0;
+    m_perfLastDriveCalls = 0;
+    m_perfLastStepCount = 0;
+    for (double& v : m_perfLastStageMs) {
+        v = 0.0;
+    }
+    m_perfLastGrabMs = 0.0;
+    m_perfLastGrabN = 0;
     m_lastStatsWall = 0.0;
     m_lastStatsCaptured = 0;
     m_firstCaptureLogged = false;
@@ -1780,6 +1814,10 @@ if (pl->m_musicPrepared) {
     m_encSwsMs = 0.0;
     m_encSendMs = 0.0;
     m_encDrainMs = 0.0;
+    m_encAudioMs = 0.0;
+    m_encWaitMs = 0.0;
+    m_encCudaCopyMs = 0.0;
+    m_encCudaFrames = 0;
     m_encEagain = 0;
     m_batchLimit = m_fastRender ? kBatchMax : 3;
     m_batchFullStreak = 0;
@@ -1831,6 +1869,7 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
             int r = s_ffHw.hwframe_get_buffer(m_hwFramesCtx, hwFrame, 0);
             if (r >= 0) {
                 bool ok = false;
+                const double cudaCopyT0 = nowS();
                 if (texDirect) {
                     ok = CudaInterop::get().copyGlTexturesToNv12(
                         0, 1,
@@ -1848,6 +1887,8 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
                         hwFrame->linesize[1],
                         mWidth, mHeight);
                 }
+                m_encCudaCopyMs += (nowS() - cudaCopyT0) * 1e3;
+                ++m_encCudaFrames;
                 if (ok) {
                     m_ring[m_wr] = RingEntry{nullptr, frame.slot, false, hwFrame};
                     m_ringPts[m_wr] = pts;
@@ -1887,9 +1928,11 @@ void Renderer::encodeThreadMain() {
         int64_t pts = 0;
         {
             std::unique_lock lk(m_qMu);
+            const double waitT0 = nowS();
             m_qCv.wait(lk, [this] {
                 return m_qClosed && m_rd == m_wr || m_rd != m_wr;
             });
+            m_encWaitMs += (nowS() - waitT0) * 1e3;
             if (m_qClosed && m_rd == m_wr) {
                 break;
             }
@@ -1908,11 +1951,15 @@ void Renderer::encodeThreadMain() {
         m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
 
         if (m_audioEnabled) {
+            const double audioT0 = nowS();
             audioEncodePending();
+            m_encAudioMs += (nowS() - audioT0) * 1e3;
         }
     }
     if (m_audioEnabled) {
+        const double audioT0 = nowS();
         audioEncodePending();
+        m_encAudioMs += (nowS() - audioT0) * 1e3;
     }
     if (mFmt) {
         flush();
@@ -2015,17 +2062,22 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         const uint64_t hb = m_encHeartbeatMs.load(std::memory_order_acquire);
         const uint64_t nowMs = static_cast<uint64_t>(nowS() * 1000.0);
         const bool hbStale = hb != 0 && nowMs > hb && (nowMs - hb) > 15000;
-        if (hbStale || ++mRingFullFrames > 60 * 30) {
+        ++mRingFullFrames;
+        const double nowWall = nowS();
+        if (mRingFullSinceS <= 0.0) mRingFullSinceS = nowWall;
+        const double ringFullSecs = nowWall - mRingFullSinceS;
+        if (hbStale || ringFullSecs > 30.0) {
             skkbot2::log::error(
-                "[RENDER] encoder stalled: {} (ring full ~{}s, heartbeat stale={}ms) - aborting render",
-                hbStale ? "no encoder progress" : "capture ring full for ~30s",
-                mRingFullFrames / 60, hb != 0 ? (nowMs - hb) : 0);
+                "[RENDER] encoder stalled: {} (ring full {:.1f}s, {} hits, heartbeat stale={}ms) - aborting render",
+                hbStale ? "no encoder progress" : "capture ring full",
+                ringFullSecs, mRingFullFrames, hb != 0 ? (nowMs - hb) : 0);
             stop();
             return false;
         }
         return false;
     }
     mRingFullFrames = 0;
+    mRingFullSinceS = 0.0;
 
     const double nowW = nowS();
     if (nowW - m_lastStatsWall >= 5.0) {
@@ -2098,6 +2150,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         m_audioFadeOutRemain -= 1.0 / mFps;
         audioPump(m_audioAnchor + static_cast<double>(mLastPts) / mFps);
         logAvSync(pl);
+        logPerfSnapshot(pl);
         return true;
     }
 
@@ -2171,11 +2224,26 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
 
     const int64_t frameIndex = mLastPts < 0 ? 0 : mLastPts + 1;
     if (frameIndex == 0) {
+        m_audioAccum.clear();
+        AudioCapture::get().discardPending();
         m_audioAnchor = pl->m_gameState.m_levelTime;
         const bool pendingRestart = musicRestartPending();
-        const double trackPos = pendingRestart
-            ? 0.0
-            : musicPositionSeconds();
+        double trackPos = pendingRestart ? 0.0 : musicPositionSeconds();
+        const double songOffset = pl->m_levelSettings ? pl->m_levelSettings->m_songOffset : 0.0;
+        const double expectedTrack = std::max(0.0, m_audioAnchor + songOffset);
+        if ((m_audioKickResolved && !pendingRestart) ||
+            (trackPos >= 0.0 && trackPos > expectedTrack + 0.01)) {
+            if (auto* engine = FMODAudioEngine::get()) {
+                const int musicId = getLastMusicId();
+                if (musicId >= 0) {
+                    const unsigned int targetMs = static_cast<unsigned int>(expectedTrack * 1000.0);
+                    m_internalMusicSeek = true;
+                    engine->setMusicTimeMS(targetMs, false, musicId);
+                    m_internalMusicSeek = false;
+                }
+            }
+            trackPos = expectedTrack;
+        }
         AudioCapture::get().anchorAt(m_audioAnchor,
                                      trackPos < 0.0 ? 0.0 : trackPos);
         AudioCapture::get().seedLastLevelTime(m_audioAnchor);
@@ -2254,6 +2322,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
 
     audioPump(m_audioAnchor + static_cast<double>(mLastPts) / mFps);
     logAvSync(pl);
+    logPerfSnapshot(pl);
     return true;
 }
 
@@ -2529,15 +2598,26 @@ void Renderer::stop() {
 
     skkbot2::log::info(
         "[RENDER] enc stages: per frame copy={:.3f}ms sws={:.3f}ms "
-        "send={:.3f}ms drain={:.3f}ms eagain={} "
-        "[totals ms: copy={:.1f} sws={:.1f} send={:.1f} drain={:.1f} "
-        "frames={:.0f}]",
+        "send={:.3f}ms drain={:.3f}ms audio={:.3f}ms wait={:.3f}ms "
+        "cudaCopy={:.3f}ms eagain={} [totals ms: copy={:.1f} sws={:.1f} "
+        "send={:.1f} drain={:.1f} audio={:.1f} wait={:.1f} cudaCopy={:.1f} "
+        "frames={:.0f} cudaFrames={}]",
         frames > 0 ? m_encCopyMs / frames : 0.0,
         frames > 0 ? m_encSwsMs / frames : 0.0,
         frames > 0 ? m_encSendMs / frames : 0.0,
         frames > 0 ? m_encDrainMs / frames : 0.0,
+        frames > 0 ? m_encAudioMs / frames : 0.0,
+        frames > 0 ? m_encWaitMs / frames : 0.0,
+        m_encCudaFrames > 0 ? m_encCudaCopyMs / m_encCudaFrames : 0.0,
         m_encEagain, m_encCopyMs, m_encSwsMs, m_encSendMs, m_encDrainMs,
-        frames);
+        m_encAudioMs, m_encWaitMs, m_encCudaCopyMs, frames, m_encCudaFrames);
+    skkbot2::log::info(
+        "[RENDER] capture: visitMs={:.1f} visitAvg={:.3f}ms grabAvg={:.3f}ms "
+        "grabMax={:.1f}ms@pts={} grabN={}",
+        mCapture.visitMs(),
+        frames > 0 ? mCapture.visitMs() / frames : 0.0,
+        m_grabN > 0 ? m_grabMs / m_grabN : 0.0,
+        m_grabMaxMs, m_grabMaxPts, m_grabN);
 
     const double visitAvg =
         mCapture.visitN() > 0 ? mCapture.visitMs() / mCapture.visitN() : 0.0;
