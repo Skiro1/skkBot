@@ -33,6 +33,11 @@ public:
         PlayerObject* player,
         PlayerStateBundle const& state
     );
+    static void restoreStructuralState(PlayerObject* player, PlayerStateBundle const& state);
+    static std::string describeModeDivergence(
+        PlayerObject* player,
+        PlayerStateBundle const& state
+    );
 };
 
 class AnchorReconciler {

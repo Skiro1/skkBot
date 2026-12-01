@@ -210,6 +210,7 @@ void PlayerStateRestorer::restoreState(PlayerObject* player, PlayerStateBundle c
     }
 
     player->setPosition(state.motion.position);
+    player->m_position = state.motion.position;
     player->setRotation(state.motion.rotation);
     player->m_yVelocity = state.motion.verticalVelocity;
     player->m_yVelocityBeforeSlope = state.motion.preSlopeVerticalVelocity;
@@ -272,6 +273,82 @@ void PlayerStateRestorer::restoreState(PlayerObject* player, PlayerStateBundle c
         player->m_lastFlipTime = state.environment.lastFlipTime;
         player->m_lastSpiderFlipTime = state.environment.lastSpiderFlipTime;
     }
+
+    player->updatePlayerArt();
+}
+
+void PlayerStateRestorer::restoreStructuralState(PlayerObject* player, PlayerStateBundle const& state) {
+    if (!player) {
+        return;
+    }
+
+    if (state.environment.extendedState) {
+        if (player->m_isDashing && !state.flags.dashing) {
+            player->stopDashing();
+        }
+        reconcileVehicleVisual(player, state);
+
+        player->m_isSideways = state.flags.sideways;
+        player->m_isGoingLeft = state.flags.goingLeft;
+        if (state.flags.dashing && !player->m_isDashing) {
+            player->m_isDashing = true;
+        }
+    }
+
+    player->m_isUpsideDown = state.flags.upsideDown;
+    if (state.environment.gravity != 0.0) {
+        player->m_gravity = state.environment.gravity;
+    }
+    player->m_isDead = state.flags.dead;
+
+    player->updatePlayerArt();
+}
+
+std::string PlayerStateRestorer::describeModeDivergence(
+    PlayerObject* player,
+    PlayerStateBundle const& state
+) {
+    std::string out;
+    if (!player) {
+        return "no-player";
+    }
+    auto add = [&out](char const* name, bool live, bool rec) {
+        if (live == rec) {
+            return;
+        }
+        if (!out.empty()) {
+            out += ' ';
+        }
+        out += name;
+        out += live ? "=1(rec 0)" : "=0(rec 1)";
+    };
+    add("dead", player->m_isDead, state.flags.dead);
+    add("ud", player->m_isUpsideDown, state.flags.upsideDown);
+    if ((player->m_gravity < 0.0) != (state.environment.gravity < 0.0)) {
+        if (!out.empty()) {
+            out += ' ';
+        }
+        out += player->m_gravity < 0.0 ? "grav=-1(rec 1)" : "grav=1(rec -1)";
+    }
+    if (state.environment.extendedState) {
+        add("ship", player->m_isShip, state.flags.ship);
+        add("bird", player->m_isBird, state.flags.bird);
+        add("ball", player->m_isBall, state.flags.ball);
+        add("wave", player->m_isDart, state.flags.wave);
+        add("robot", player->m_isRobot, state.flags.robot);
+        add("spider", player->m_isSpider, state.flags.spider);
+        add("swing", player->m_isSwing, state.flags.swing);
+        add("sideways", player->m_isSideways, state.flags.sideways);
+        add("dashing", player->m_isDashing, state.flags.dashing);
+        add("goingLeft", player->m_isGoingLeft, state.flags.goingLeft);
+        if (!out.empty()) {
+            out += ' ';
+        }
+        out += "onGround=";
+        out += player->m_isOnGround ? "1" : "0";
+        out += state.flags.onGround ? "(rec 1)" : "(rec 0)";
+    }
+    return out.empty() ? "none" : out;
 }
 
 float PlayerStateRestorer::positionalDrift(PlayerObject* player, PlayerStateBundle const& state) {
@@ -396,6 +473,10 @@ PlaybackAnchor AnchorReconciler::captureAnchor(
     anchor.tick = tick;
     anchor.hasPlayer2 = isDual;
     anchor.rng = rng;
+    if (playLayer) {
+        anchor.hasCameraModeState = true;
+        anchor.isFreeMode = playLayer->m_gameState.m_isFreeMode;
+    }
     anchor.player1 = PlayerStateRestorer::captureState(player1, isPlatformer, isDual, isTwoPlayer);
     anchor.player1LatchMask = InputStateRestorer::captureLatchMask(player1);
     if (isDual) {
@@ -421,17 +502,38 @@ bool AnchorReconciler::reconcile(
         ? PlayerStateRestorer::needsModeReconciliation(player2, anchor.player2)
         : PlayerStateRestorer::needsReconciliation(player2, anchor.player2)));
     if (syncPlayer1) {
-        PlayerStateRestorer::restoreState(player1, anchor.player1);
+        if (modeOnly && !force) {
+            skkbot2::log::info(
+                "mode reconcile P1 (structural only): tick={} detail=[{}]",
+                anchor.tick, PlayerStateRestorer::describeModeDivergence(player1, anchor.player1));
+            PlayerStateRestorer::restoreStructuralState(player1, anchor.player1);
+        } else {
+            PlayerStateRestorer::restoreState(player1, anchor.player1);
+        }
         changed = true;
     }
 
     if (syncPlayer2) {
-        PlayerStateRestorer::restoreState(player2, anchor.player2);
+        if (modeOnly && !force) {
+            skkbot2::log::info(
+                "mode reconcile P2 (structural only): tick={} detail=[{}]",
+                anchor.tick, PlayerStateRestorer::describeModeDivergence(player2, anchor.player2));
+            PlayerStateRestorer::restoreStructuralState(player2, anchor.player2);
+        } else {
+            PlayerStateRestorer::restoreState(player2, anchor.player2);
+        }
         changed = true;
     }
 
     if (changed) {
         InputStateRestorer::restoreInputState(playLayer, anchor);
+    }
+
+    if (anchor.hasCameraModeState && playLayer) {
+        if (playLayer->m_gameState.m_isFreeMode != anchor.isFreeMode) {
+            playLayer->m_gameState.m_isFreeMode = anchor.isFreeMode;
+            changed = true;
+        }
     }
 
     return changed;
@@ -654,6 +756,14 @@ CheckpointStateBundle CheckpointStateManager::capture(
     checkpoint.timeModRelated = playLayer->m_gameState.m_timeModRelated;
     checkpoint.timeModRelated2 = playLayer->m_gameState.m_timeModRelated2;
     checkpoint.gravityRelated = playLayer->m_gameState.m_gravityRelated;
+    checkpoint.isFreeMode = playLayer->m_gameState.m_isFreeMode;
+    checkpoint.disableCameraGridSnap = playLayer->m_gameState.m_disableCameraGridSnap;
+    checkpoint.flyGroundActive = playLayer->m_gameState.m_flyGroundActive;
+    checkpoint.cameraPadding = playLayer->m_gameState.m_cameraPadding;
+    checkpoint.cameraEasing = playLayer->m_gameState.m_cameraEasing;
+    checkpoint.flyCameraY = playLayer->m_gameState.m_flyCameraY;
+    checkpoint.flyCameraTargetY = playLayer->m_gameState.m_flyCameraTargetY;
+    checkpoint.lastModeHeight = playLayer->m_gameState.m_lastModeHeight;
     if (auto* pl = PlayLayer::get()) {
         checkpoint.attemptTime = pl->m_attemptTime;
     }
@@ -685,16 +795,27 @@ void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointState
         playLayer->m_gameState.m_timeModRelated = checkpoint.timeModRelated;
         playLayer->m_gameState.m_timeModRelated2 = checkpoint.timeModRelated2;
         playLayer->m_gameState.m_gravityRelated = checkpoint.gravityRelated;
+        playLayer->m_gameState.m_isFreeMode = checkpoint.isFreeMode;
+        playLayer->m_gameState.m_disableCameraGridSnap = checkpoint.disableCameraGridSnap;
+        playLayer->m_gameState.m_flyGroundActive = checkpoint.flyGroundActive;
+        playLayer->m_gameState.m_cameraPadding = checkpoint.cameraPadding;
+        playLayer->m_gameState.m_cameraEasing = checkpoint.cameraEasing;
+        playLayer->m_gameState.m_flyCameraY = checkpoint.flyCameraY;
+        playLayer->m_gameState.m_flyCameraTargetY = checkpoint.flyCameraTargetY;
+        playLayer->m_gameState.m_lastModeHeight = checkpoint.lastModeHeight;
         if (auto* pl = PlayLayer::get()) {
             pl->m_attemptTime = checkpoint.attemptTime;
         }
         skkbot2::log::info(
             "[CK] bug136 layer restore tick={} timeWarp={:a} queued={:a} "
-            "warpRel={:a} timeMod={:a} mod2={} gravRel={} attemptTime={:a}",
+            "warpRel={:a} timeMod={:a} mod2={} gravRel={} attemptTime={:a} "
+            "freeMode={} flyGround={} camPad={:.3f} camEase={:.3f}",
             checkpoint.tick, checkpoint.timeWarp, checkpoint.queuedTimeWarp,
             checkpoint.timeWarpRelated, checkpoint.timeModRelated,
             checkpoint.timeModRelated2, checkpoint.gravityRelated,
-            checkpoint.attemptTime);
+            checkpoint.attemptTime,
+            checkpoint.isFreeMode, checkpoint.flyGroundActive,
+            checkpoint.cameraPadding, checkpoint.cameraEasing);
     }
 
     if (checkpoint.hasPlayerState) {

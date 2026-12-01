@@ -1,3 +1,12 @@
+# v0.1.7 (2026-12-02)
+SKK playback m_position/post-collision repin and SKC reset timing-carry diagnostics (live retest pending).
+
+## Fixes
+- **SKK playback (BUG-212, live retest pending)**: playback pins/restores now sync `PlayerObject::m_position` together with CCNode position (GD physics integrates `m_position`; CCNode-only pins could be overwritten on the next frame). Added post-`checkCollisions` repin in `MacroEngineBaseLayer` for SKK per-frame reconciliation targets (pos + `m_position` + vy/vyb/onGround), so collision resolution cannot silently undo a reconcile before the next tick. Extended `PIN-STAGE` diagnostics (frameIn/frameOut, updN, m_position in/out).
+- **SKC reset timing carry (BUG-213, live retest pending)**: `resetLevel/fullReset/resetLevelFromStart` now call `resetSimulationTimingState()` before/after base reset, so `g_extraDelta` planner carry does not leak across attempts. Added `skkbot2::getExtraDelta()` and extended SKC diagnostics: digest includes `x/y/vy/lt/prog/p2926r/p2926y/carry/dt`, portal-move includes `lt/step/carry`. This is a defensive fix + diagnostics; the 4BET6I f=1945 death case needs live record→play retest confirmation.
+
+---
+ 
 # v0.1.66 (2026-12-01)
 SKC practice checkpoint restore fix for broken objects.
 

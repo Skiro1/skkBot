@@ -285,6 +285,14 @@ public:
     size_t executeIndex = 0;
     size_t playbackAnchorIndex = 0;
     size_t perFramePlaybackIndex = 0;
+    int postCollisionPinTick = -1;
+    bool postCollisionPinP1 = false;
+    bool postCollisionPinP2 = false;
+    float postCollisionPinP1x = 0.f, postCollisionPinP1y = 0.f;
+    float postCollisionPinP2x = 0.f, postCollisionPinP2y = 0.f;
+    double postCollisionPinP1vy = 0.0, postCollisionPinP1vyb = 0.0;
+    double postCollisionPinP2vy = 0.0, postCollisionPinP2vyb = 0.0;
+    bool postCollisionPinP1onG = false, postCollisionPinP2onG = false;
     bool captureIgnored = false;
     bool captureDeathPending = false;
     uint64_t captureRestoreSerial = 0;
@@ -2113,8 +2121,8 @@ bool syncAccuracyFromGame() {
         }
         gravProbeLast = key;
         skkbot2::log::debug(
-            "grav probe[{}]: tick={} cam={:.1f} p1(g={} ud={} sp={} sx={} sy={} dr={} dash={} spr(rot={:.0f} sx={} sy={}) rot={:.1f}) "
-            "p2(g={} ud={} sp={} sx={} sy={} dr={} dash={} spr(rot={:.0f} sx={} sy={}) rot={:.1f})",
+            "grav probe[{}]: tick={} cam={:.1f} p1(g={} ud={} sp={} sx={} sy={} dr={} dash={} spr(rot={:.0f} sx={} sy={}) rot={:.1f} mainY={:.2f}) "
+            "p2(g={} ud={} sp={} sx={} sy={} dr={} dash={} spr(rot={:.0f} sx={} sy={}) rot={:.1f} mainY={:.2f})",
             mode, tick, cam,
             p1 ? (p1->m_gravity < 0.0 ? "-" : "+") : "x",
             p1 && p1->m_isUpsideDown ? 1 : 0,
@@ -2127,6 +2135,7 @@ bool syncAccuracyFromGame() {
             p1 && p1->m_spiderSprite && p1->m_spiderSprite->getScaleX() < 0.0 ? -1 : 1,
             p1 && p1->m_spiderSprite && p1->m_spiderSprite->getScaleY() < 0.0 ? -1 : 1,
             p1 ? static_cast<double>(p1->getRotation()) : 0.0,
+            p1 && p1->m_mainLayer ? static_cast<double>(p1->m_mainLayer->getScaleY()) : -9.0,
             p2 ? (p2->m_gravity < 0.0 ? "-" : "+") : "x",
             p2 && p2->m_isUpsideDown ? 1 : 0,
             p2 && p2->m_isSpider ? 1 : 0,
@@ -2137,7 +2146,8 @@ bool syncAccuracyFromGame() {
             p2 && p2->m_spiderSprite ? static_cast<double>(p2->m_spiderSprite->getRotation()) : -999.0,
             p2 && p2->m_spiderSprite && p2->m_spiderSprite->getScaleX() < 0.0 ? -1 : 1,
             p2 && p2->m_spiderSprite && p2->m_spiderSprite->getScaleY() < 0.0 ? -1 : 1,
-            p2 ? static_cast<double>(p2->getRotation()) : 0.0);
+            p2 ? static_cast<double>(p2->getRotation()) : 0.0,
+            p2 && p2->m_mainLayer ? static_cast<double>(p2->m_mainLayer->getScaleY()) : -9.0);
         {
             auto ringWitness = [&](PlayerObject* p, const char* tag) {
                 if (!p) return;

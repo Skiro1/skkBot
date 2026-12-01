@@ -474,6 +474,43 @@ void ReplayEngine::simulateQueuedSubstepTick(
     substepCaptureOffset = -1.0f;
 }
 
+namespace {
+inline void pinPlayerPosition(PlayerObject* player, cocos2d::CCPoint const& pos) {
+    if (!player) {
+        return;
+    }
+    player->setPosition(pos);
+    player->m_position = pos;
+}
+
+
+struct PinStageProbe {
+    int tick = -1;
+    float preY = 0.f;
+    float preMPosY = 0.f;
+    float pinY = 0.f;
+    float postY = 0.f;
+    float postMPosY = 0.f;
+    float frameInY = 0.f;
+    float frameInMPosY = 0.f;
+    float frameOutY = 0.f;
+    float frameOutMPosY = 0.f;
+    int updN = 0;
+    float updInY[2] = {0.f, 0.f};
+    float updInMPosY[2] = {0.f, 0.f};
+    float updOutY[2] = {0.f, 0.f};
+    float updOutMPosY[2] = {0.f, 0.f};
+    bool pinSeen = false;
+    int pfIdx = -1;
+    int pfTick = -1;
+};
+
+PinStageProbe g_pinStage;
+int g_pinStageForceLeft = 0;
+}
+
+namespace skk::trajectory { bool isSimulating(); }
+
 class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
     struct Fields {
         bool macroInput = false;
@@ -600,6 +637,48 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         }
 
         engine->armQueuedSubstepTick(std::move(queued));
+    }
+
+    int checkCollisions(PlayerObject* object, float dt, bool ignoreDamage) {
+        int const result = GJBaseGameLayer::checkCollisions(object, dt, ignoreDamage);
+        if (skk::trajectory::isSimulating()) {
+            return result;
+        }
+        auto* engine = ReplayEngine::get();
+        if (!engine || engine->engineMode != MODE_EXECUTE || !engine->skMode
+            || !engine->perFrameReconciliation || engine->substepMidStep
+            || engine->simulatingPath) {
+            return result;
+        }
+        auto* pl = PlayLayer::get();
+        if (!pl || static_cast<GJBaseGameLayer*>(this) != static_cast<GJBaseGameLayer*>(pl) || !object) {
+            return result;
+        }
+        int const effectiveTick = tick_util::current(this, engine) + engine->tickOffset;
+        if (engine->postCollisionPinTick != effectiveTick) {
+            return result;
+        }
+        auto repin = [&](PlayerObject* p, float x, float y, double vy, double vyb, bool onG, char const* who) {
+            float const dx = p->getPositionX() - x;
+            float const dy = p->getPositionY() - y;
+            float const d2 = dx * dx + dy * dy;
+            if (d2 > 0.25f) {
+                skkbot2::log::info("postCollision repin {}: tick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
+                    who, effectiveTick, p->getPositionX(), p->getPositionY(), x, y, std::sqrt(d2));
+            }
+            pinPlayerPosition(p, { x, y });
+            p->m_yVelocity = vy;
+            p->m_yVelocityBeforeSlope = vyb;
+            p->m_isOnGround = onG;
+        };
+        if (engine->postCollisionPinP1 && object == m_player1) {
+            repin(object, engine->postCollisionPinP1x, engine->postCollisionPinP1y,
+                engine->postCollisionPinP1vy, engine->postCollisionPinP1vyb, engine->postCollisionPinP1onG, "P1");
+        } else if (engine->postCollisionPinP2 && object == m_player2) {
+            repin(object, engine->postCollisionPinP2x, engine->postCollisionPinP2y,
+                engine->postCollisionPinP2vy, engine->postCollisionPinP2vyb, engine->postCollisionPinP2onG, "P2");
+        }
+        return result;
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
@@ -1032,10 +1111,19 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             auto tPinStart = std::chrono::steady_clock::now();
             prePhyPositionPin(tick + engine->tickOffset);
             hotPinUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tPinStart).count();
+            if (m_player1) {
+                g_pinStage.pinSeen = true;
+                g_pinStage.pinY = m_player1->getPositionY();
+            }
         }
 
         tGdStart = std::chrono::steady_clock::now();
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+
+        if (g_pinStage.tick >= 0 && engine->engineMode == MODE_EXECUTE && m_player1) {
+            g_pinStage.postY = m_player1->getPositionY();
+            g_pinStage.postMPosY = m_player1->m_position.y;
+        }
 
         if (skkbot2::step_trace::enabled()) {
             skkbot2::step_trace::checkDrift(
@@ -1194,7 +1282,49 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 }
             }
 
+        if (g_pinStage.tick >= 0 && engine->engineMode == MODE_EXECUTE && m_player1) {
+            g_pinStage.frameInY = m_player1->getPositionY();
+            g_pinStage.frameInMPosY = m_player1->m_position.y;
+        }
+
         GJBaseGameLayer::update(dt);
+
+        if (g_pinStage.tick >= 0 && engine->engineMode == MODE_EXECUTE && m_player1) {
+            g_pinStage.frameOutY = m_player1->getPositionY();
+            g_pinStage.frameOutMPosY = m_player1->m_position.y;
+            float const refY = g_pinStage.pinSeen ? g_pinStage.pinY : g_pinStage.preY;
+            float const pinJump = std::abs(g_pinStage.pinY - g_pinStage.preY);
+            float const frameJump = std::abs(g_pinStage.frameOutY - g_pinStage.pinY);
+            float const mposJump = std::abs(g_pinStage.frameOutMPosY - g_pinStage.frameInMPosY);
+            bool const forced = g_pinStageForceLeft > 0;
+            if (forced) {
+                --g_pinStageForceLeft;
+            }
+            if (frameJump > 60.f || pinJump > 60.f || mposJump > 60.f || forced) {
+                auto* pp = m_player1;
+                skkbot2::log::info(
+                    "PIN-STAGE tick={} preY={:.1f} preMPos={:.1f} pinY={:.1f} pinJump={:.1f} "
+                    "postY={:.1f} postMPos={:.1f} frameIn=({:.1f},{:.1f}) frameOut=({:.1f},{:.1f}) "
+                    "jump={:.1f} mpJump={:.1f} updN={} "
+                    "upd0=({:.1f},{:.1f})->({:.1f},{:.1f}) upd1=({:.1f},{:.1f})->({:.1f},{:.1f}) "
+                    "pfIdx={} pfTick={} mode(ball={} rob={} ud={} onG={} vy={:.1f} mpY={:.1f})",
+                    g_pinStage.tick, g_pinStage.preY, g_pinStage.preMPosY,
+                    g_pinStage.pinY, pinJump,
+                    g_pinStage.postY, g_pinStage.postMPosY,
+                    g_pinStage.frameInY, g_pinStage.frameInMPosY,
+                    g_pinStage.frameOutY, g_pinStage.frameOutMPosY,
+                    frameJump, mposJump, g_pinStage.updN,
+                    g_pinStage.updInY[0], g_pinStage.updInMPosY[0],
+                    g_pinStage.updOutY[0], g_pinStage.updOutMPosY[0],
+                    g_pinStage.updInY[1], g_pinStage.updInMPosY[1],
+                    g_pinStage.updOutY[1], g_pinStage.updOutMPosY[1],
+                    g_pinStage.pfIdx, g_pinStage.pfTick,
+                    pp->m_isBall ? 1 : 0, pp->m_isRobot ? 1 : 0,
+                    pp->m_isUpsideDown ? 1 : 0, pp->m_isOnGround ? 1 : 0,
+                    pp->m_yVelocity, pp->m_position.y);
+            }
+            g_pinStage.tick = -1;
+        }
 
         engine->lastTickIndex = tick;
         engine->lastStepDelta = std::max(0, m_currentStep - engine->tickStartStep);
@@ -1448,6 +1578,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
 
             AnchorReconciler::reconcile(playLayer, m_player1, m_player2, anchor, useForce, useForce ? false : modeOnlySync);
             ++engine->playbackAnchorIndex;
+            if (!useForce) {
+                g_pinStageForceLeft = 6;
+            }
         }
     }
 
@@ -1669,6 +1802,18 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         if (perFrames->empty()) return;
         if (effectiveTick <= 0) return;
 
+        {
+            auto* probeP1 = playLayer->m_player1;
+            g_pinStage = PinStageProbe{};
+            g_pinStage.tick = effectiveTick;
+            g_pinStage.preY = probeP1 ? probeP1->getPositionY() : 0.f;
+            g_pinStage.preMPosY = probeP1 ? probeP1->m_position.y : 0.f;
+            g_pinStage.pfIdx = static_cast<int>(engine->perFramePlaybackIndex);
+            g_pinStage.pfTick = (engine->perFramePlaybackIndex < perFrames->size())
+                ? perFrames->at(engine->perFramePlaybackIndex).tick
+                : -1;
+        }
+
         int prevTick = effectiveTick - 1;
         const SkPerFrame* pfPrev = nullptr;
         if (engine->perFramePlaybackIndex > 0 && engine->perFramePlaybackIndex <= perFrames->size()) {
@@ -1816,7 +1961,7 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                                 return;
                             }
                         }
-                        playLayer->m_player1->setPosition({ pExit->p1x, pExit->p1y });
+                        pinPlayerPosition(playLayer->m_player1, { pExit->p1x, pExit->p1y });
                         playLayer->m_player1->m_yVelocity = pExit->p1vy;
                         playLayer->m_player1->m_yVelocityBeforeSlope = pExit->p1vyb;
                         playLayer->m_player1->setRotation(pExit->p1rot);
@@ -1843,6 +1988,41 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     skipPin = (dOut < dIn);
                 }
                 if (skipPin) {
+                    if (portalKind == PortalKind::LiveGap && playLayer->m_player1) {
+                        float const dx = playLayer->m_player1->getPositionX() - pfPrev->p1x;
+                        float const dy = playLayer->m_player1->getPositionY() - pfPrev->p1y;
+                        float const gapDist = std::sqrt(dx * dx + dy * dy);
+                        constexpr float kLiveGapPinPx = 120.0f;
+                        if (gapDist >= kLiveGapPinPx) {
+                            if (playLayer->m_gameState.m_isFreeMode) {
+                                auto* p = playLayer->m_player1;
+                                bool const flyingMode = p->m_isBall || p->m_isShip || p->m_isBird
+                                    || p->m_isDart || p->m_isSpider || p->m_isSwing;
+                                if (flyingMode && (pfPrev->p1y - p->getPositionY()) > 120.f) {
+                                    skkbot2::log::info(
+                                        "prePhyPin free-mode clear: effTick={} curY={:.1f} recY={:.1f} mode=ball{} ship{} bird{} dart{} spider{} swing{}",
+                                        effectiveTick, p->getPositionY(), pfPrev->p1y,
+                                        p->m_isBall, p->m_isShip, p->m_isBird,
+                                        p->m_isDart, p->m_isSpider, p->m_isSwing);
+                                    playLayer->m_gameState.m_isFreeMode = false;
+                                }
+                            }
+                            pinPlayerPosition(playLayer->m_player1, { pfPrev->p1x, pfPrev->p1y });
+                            playLayer->m_player1->m_yVelocity = pfPrev->p1vy;
+                            playLayer->m_player1->m_yVelocityBeforeSlope = pfPrev->p1vyb;
+                            if (pfPrev->hasPlayer2 && playLayer->m_player2) {
+                                pinPlayerPosition(playLayer->m_player2, { pfPrev->p2x, pfPrev->p2y });
+                                playLayer->m_player2->m_yVelocity = pfPrev->p2vy;
+                                playLayer->m_player2->m_yVelocityBeforeSlope = pfPrev->p2vyb;
+                            }
+                            skkbot2::log::info(
+                                "prePhyPin live-gap pin: effTick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
+                                effectiveTick,
+                                pfPrev->p1x + dx, pfPrev->p1y + dy,
+                                pfPrev->p1x, pfPrev->p1y, gapDist);
+                            return;
+                        }
+                    }
                     skkbot2::log::info("prePhyPin skip (portal window): effTick={} cur=({:.1f},{:.1f})",
                         effectiveTick,
                         playLayer->m_player1 ? playLayer->m_player1->getPositionX() : 0.0f,
@@ -1855,13 +2035,13 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     (sFiredEntry == pEntry) && (effectiveTick - sFiredTick <= 1);
                 auto forceExit = [&]() {
                     if (playLayer->m_player1) {
-                        playLayer->m_player1->setPosition({ pExit->p1x, pExit->p1y });
+                        pinPlayerPosition(playLayer->m_player1, { pExit->p1x, pExit->p1y });
                         playLayer->m_player1->m_yVelocity = pExit->p1vy;
                         playLayer->m_player1->m_yVelocityBeforeSlope = pExit->p1vyb;
                         playLayer->m_player1->m_wasTeleported = true;
                     }
                     if (pExit->hasPlayer2 && playLayer->m_player2) {
-                        playLayer->m_player2->setPosition({ pExit->p2x, pExit->p2y });
+                        pinPlayerPosition(playLayer->m_player2, { pExit->p2x, pExit->p2y });
                         playLayer->m_player2->m_yVelocity = pExit->p2vy;
                         playLayer->m_player2->m_yVelocityBeforeSlope = pExit->p2vyb;
                         playLayer->m_player2->m_wasTeleported = true;
@@ -1938,7 +2118,7 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             const float liveRotBeforePin = playLayer->m_player1->getRotation();
             if (d < 60.0f) {
                 pinSpike(playLayer->m_player1, pfPrev->p1x, pfPrev->p1y, pfPrev->tick, "p1");
-                playLayer->m_player1->setPosition({ pfPrev->p1x, pfPrev->p1y });
+                pinPlayerPosition(playLayer->m_player1, { pfPrev->p1x, pfPrev->p1y });
                 playLayer->m_player1->m_yVelocity = pfPrev->p1vy;
                 playLayer->m_player1->m_yVelocityBeforeSlope = pfPrev->p1vyb;
                 playLayer->m_player1->setRotation(pfPrev->p1rot);
@@ -1970,7 +2150,7 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     playLayer->m_player2->getPositionX(), playLayer->m_player2->getPositionY());
             } else {
                 pinSpike(playLayer->m_player2, pfPrev->p2x, pfPrev->p2y, pfPrev->tick, "p2");
-                playLayer->m_player2->setPosition({ pfPrev->p2x, pfPrev->p2y });
+                pinPlayerPosition(playLayer->m_player2, { pfPrev->p2x, pfPrev->p2y });
                 playLayer->m_player2->m_yVelocity = pfPrev->p2vy;
                 playLayer->m_player2->m_yVelocityBeforeSlope = pfPrev->p2vyb;
             }
@@ -1985,8 +2165,27 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             return;
         }
 
+        engine->postCollisionPinTick = effectiveTick;
+        engine->postCollisionPinP1 = false;
+        engine->postCollisionPinP2 = false;
+
         static int pfDiagCount = 0;
         int framesAppliedThisTick = 0;
+
+        if (engine->perFramePlaybackIndex > 0 && engine->perFramePlaybackIndex <= perFrames->size()) {
+            int const lastConsumedTick = perFrames->at(engine->perFramePlaybackIndex - 1).tick;
+            if (lastConsumedTick > effectiveTick) {
+                static int lastAheadLogTick = -1;
+                if (lastAheadLogTick < 0 || effectiveTick - lastAheadLogTick >= 60) {
+                    lastAheadLogTick = effectiveTick;
+                    skkbot2::log::info(
+                        "reconcilePF index AHEAD: tick={} pfIdx={}/{} lastConsumedTick={} liveY={:.1f}",
+                        effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
+                        lastConsumedTick,
+                        playLayer->m_player1 ? playLayer->m_player1->getPositionY() : 0.f);
+                }
+            }
+        }
 
         while (engine->perFramePlaybackIndex < perFrames->size()) {
             auto const& pf = perFrames->at(engine->perFramePlaybackIndex);
@@ -2013,27 +2212,56 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             const float dy0 = preP1y - pf.p1y;
             constexpr float kReconcileSkipPx = 60.0f;
             if (dx0 * dx0 + dy0 * dy0 > kReconcileSkipPx * kReconcileSkipPx) {
-                if (playLayer->m_player1 && pf.p1x > preP1x) {
-                    float const dx1 = pf.p1x - preP1x;
-                    float const dy1 = pf.p1y - preP1y;
-                    float const d1 = std::sqrt(dx1 * dx1 + dy1 * dy1);
+                float const dx1 = pf.p1x - preP1x;
+                float const dy1 = pf.p1y - preP1y;
+                float const d1 = std::sqrt(dx1 * dx1 + dy1 * dy1);
+                constexpr float kRouteBehindXEps = 1.0f;
+                bool const routeBehind = dx1 < -kRouteBehindXEps;
+                if (playLayer->m_player1 && !routeBehind && d1 > 0.0001f) {
+                    bool const sameX = std::abs(dx1) <= kRouteBehindXEps;
+                    constexpr float kSnapEscalationPx = 120.0f;
+                    if (d1 >= kSnapEscalationPx) {
+                        pinPlayerPosition(playLayer->m_player1, { pf.p1x, pf.p1y });
+                        playLayer->m_player1->m_yVelocity = pf.p1vy;
+                        playLayer->m_player1->m_yVelocityBeforeSlope = pf.p1vyb;
+                        engine->postCollisionPinP1 = true;
+                        engine->postCollisionPinP1x = pf.p1x;
+                        engine->postCollisionPinP1y = pf.p1y;
+                        engine->postCollisionPinP1vy = pf.p1vy;
+                        engine->postCollisionPinP1vyb = pf.p1vyb;
+                        engine->postCollisionPinP1onG = playLayer->m_player1->m_isOnGround;
+                        skkbot2::log::info(
+                            "reconcilePF snap (large gap): tick={} pfIdx={}/{} cur=({:.1f},{:.1f})->want({:.1f},{:.1f}) dist={:.1f} sameX={}",
+                            effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
+                            preP1x, preP1y, pf.p1x, pf.p1y, d1, sameX ? 1 : 0);
+                        ++engine->perFramePlaybackIndex;
+                        ++framesAppliedThisTick;
+                        continue;
+                    }
                     float const nx = preP1x + dx1 / d1 * ReplayEngine::kSeamGlideStepPx;
                     float const ny = preP1y + dy1 / d1 * ReplayEngine::kSeamGlideStepPx;
-                    playLayer->m_player1->setPosition({ nx, ny });
+                    pinPlayerPosition(playLayer->m_player1, { nx, ny });
                     playLayer->m_player1->m_yVelocity = pf.p1vy;
                     playLayer->m_player1->m_yVelocityBeforeSlope = pf.p1vyb;
+                    engine->postCollisionPinP1 = true;
+                    engine->postCollisionPinP1x = nx;
+                    engine->postCollisionPinP1y = ny;
+                    engine->postCollisionPinP1vy = pf.p1vy;
+                    engine->postCollisionPinP1vyb = pf.p1vyb;
+                    engine->postCollisionPinP1onG = playLayer->m_player1->m_isOnGround;
                     skkbot2::log::info(
-                        "reconcilePF glide step: tick={} pfIdx={}/{} cur=({:.1f},{:.1f})->({:.1f},{:.1f}) want=({:.1f},{:.1f}) dist={:.1f}",
+                        "reconcilePF glide step: tick={} pfIdx={}/{} cur=({:.1f},{:.1f})->({:.1f},{:.1f}) want=({:.1f},{:.1f}) dist={:.1f} sameX={}",
                         effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
-                        preP1x, preP1y, nx, ny, pf.p1x, pf.p1y, d1);
+                        preP1x, preP1y, nx, ny, pf.p1x, pf.p1y, d1,
+                        sameX ? 1 : 0);
                     ++engine->perFramePlaybackIndex;
                     ++framesAppliedThisTick;
                     continue;
                 }
                 skkbot2::log::info(
-                    "reconcilePF SKIP (route behind/live-player-gap): tick={} pfIdx={}/{} pf.tick={} cur=({:.1f},{:.1f}) want=({:.1f},{:.1f}) dist={:.1f}",
+                    "reconcilePF SKIP (route behind): tick={} pfIdx={}/{} pf.tick={} cur=({:.1f},{:.1f}) want=({:.1f},{:.1f}) dist={:.1f} dx={:.1f}",
                     effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
-                    pf.tick, preP1x, preP1y, pf.p1x, pf.p1y, std::sqrt(dx0 * dx0 + dy0 * dy0));
+                    pf.tick, preP1x, preP1y, pf.p1x, pf.p1y, d1, dx1);
                 ++engine->perFramePlaybackIndex;
                 ++framesAppliedThisTick;
                 continue;
@@ -2047,7 +2275,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     float const dx1 = pf.p1x - preP1x;
                     float const dy1 = pf.p1y - preP1y;
                     float const d1 = std::sqrt(dx1 * dx1 + dy1 * dy1);
-                    if (pf.p1x > preP1x) {
+                    constexpr float kRouteBehindXEps = 1.0f;
+                    bool const routeBehind = dx1 < -kRouteBehindXEps;
+                    if (!routeBehind) {
                         if (d1 > ReplayEngine::kSeamGlideStepPx) {
                             pinX = preP1x + dx1 / d1 * ReplayEngine::kSeamGlideStepPx;
                             pinY = preP1y + dy1 / d1 * ReplayEngine::kSeamGlideStepPx;
@@ -2061,7 +2291,13 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     }
                 }
                 if (!leavePosition) {
-                    playLayer->m_player1->setPosition({ pinX, pinY });
+                    pinPlayerPosition(playLayer->m_player1, { pinX, pinY });
+                    engine->postCollisionPinP1 = true;
+                    engine->postCollisionPinP1x = pinX;
+                    engine->postCollisionPinP1y = pinY;
+                    engine->postCollisionPinP1vy = playLayer->m_player1->m_yVelocity;
+                    engine->postCollisionPinP1vyb = playLayer->m_player1->m_yVelocityBeforeSlope;
+                    engine->postCollisionPinP1onG = playLayer->m_player1->m_isOnGround;
                 }
                 if (effectiveTick < gTraceWindowEnd) {
                     logP1TraceLine(
@@ -2087,12 +2323,15 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     if (curGravNeg != wantGravNeg || curUD != wantUD) {
                         const int lag = effectiveTick - pf.tick;
                         if (std::abs(lag) <= 8) {
+                            float mainY = (playLayer->m_player1 && playLayer->m_player1->m_mainLayer)
+                                ? playLayer->m_player1->m_mainLayer->getScaleY() : 0.f;
                             skkbot2::log::info(
-                                "RECON ud: tick={} pfTick={} lag={} p1 cur(g={} ud={}) -> want(g={} ud={}) p1vis=0x{:02x}",
+                                "RECON ud: tick={} pfTick={} lag={} p1 cur(g={} ud={}) -> want(g={} ud={}) p1vis=0x{:02x} mainY={:.2f} veh={:.3f}",
                                 effectiveTick, pf.tick, lag,
                                 curGravNeg ? 1 : 0, curUD ? 1 : 0,
                                 wantGravNeg ? 1 : 0, wantUD ? 1 : 0,
-                                static_cast<int>(pf.p1vis));
+                                static_cast<int>(pf.p1vis),
+                                mainY, playLayer->m_player1 ? playLayer->m_player1->m_vehicleSize : 0.f);
                         }
                     }
                     if (curGravNeg != wantGravNeg) {
@@ -2106,6 +2345,20 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     if (curUD != wantUD) {
                         playLayer->m_player1->m_isUpsideDown = wantUD;
                         playLayer->m_player1->m_stateFlipGravity = wantUD ? 1 : 0;
+                    }
+                    {
+                        float const mainYBefore = playLayer->m_player1->m_mainLayer
+                            ? playLayer->m_player1->m_mainLayer->getScaleY() : -9.f;
+                        playLayer->m_player1->updatePlayerArt();
+                        float const mainYAfter = playLayer->m_player1->m_mainLayer
+                            ? playLayer->m_player1->m_mainLayer->getScaleY() : -9.f;
+                        if (curGravNeg != wantGravNeg || curUD != wantUD || mainYBefore != mainYAfter) {
+                            skkbot2::log::debug(
+                                "RECON vis-grav: tick={} pfTick={} p1 want(g={} ud={}) mainY {:.2f}->{:.2f}",
+                                effectiveTick, pf.tick,
+                                wantGravNeg ? 1 : 0, wantUD ? 1 : 0,
+                                mainYBefore, mainYAfter);
+                        }
                     }
                 }
                 if (pf.p1RingId != 0) {
@@ -2123,10 +2376,16 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 if (pf.p2x == 0.0f && pf.p2y == 0.0f
                     && playLayer->m_player2->getParent() != nullptr) {
                 } else {
-                    playLayer->m_player2->setPosition({ pf.p2x, pf.p2y });
+                    pinPlayerPosition(playLayer->m_player2, { pf.p2x, pf.p2y });
                     playLayer->m_player2->m_yVelocity = pf.p2vy;
                     playLayer->m_player2->m_yVelocityBeforeSlope = pf.p2vyb;
                     playLayer->m_player2->setRotation(pf.p2rot);
+                    engine->postCollisionPinP2 = true;
+                    engine->postCollisionPinP2x = pf.p2x;
+                    engine->postCollisionPinP2y = pf.p2y;
+                    engine->postCollisionPinP2vy = pf.p2vy;
+                    engine->postCollisionPinP2vyb = pf.p2vyb;
+                    engine->postCollisionPinP2onG = playLayer->m_player2->m_isOnGround;
                 }
                 {
                     const bool wantGravNeg = (pf.p2vis & kVisualGravityNegative) != 0;
@@ -2162,6 +2421,20 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     if (curUD != wantUD) {
                         playLayer->m_player2->m_isUpsideDown = wantUD;
                         playLayer->m_player2->m_stateFlipGravity = wantUD ? 1 : 0;
+                    }
+                    {
+                        float const mainYBefore = playLayer->m_player2->m_mainLayer
+                            ? playLayer->m_player2->m_mainLayer->getScaleY() : -9.f;
+                        playLayer->m_player2->updatePlayerArt();
+                        float const mainYAfter = playLayer->m_player2->m_mainLayer
+                            ? playLayer->m_player2->m_mainLayer->getScaleY() : -9.f;
+                        if (curGravNeg != wantGravNeg || curUD != wantUD || mainYBefore != mainYAfter) {
+                            skkbot2::log::debug(
+                                "RECON vis-grav: tick={} pfTick={} p2 want(g={} ud={}) mainY {:.2f}->{:.2f}",
+                                effectiveTick, pf.tick,
+                                wantGravNeg ? 1 : 0, wantUD ? 1 : 0,
+                                mainYBefore, mainYAfter);
+                        }
                     }
                 }
                 if (pf.p2RingId != 0) {
@@ -2254,6 +2527,16 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         if (m_player1->m_isDead) {
             m_player1->releaseAllButtons();
             if (m_player2) m_player2->releaseAllButtons();
+            {
+                static int lastDeadLogTick = -1;
+                int const effTick = tick + engine->tickOffset;
+                if (lastDeadLogTick < 0 || effTick - lastDeadLogTick >= 120) {
+                    lastDeadLogTick = effTick;
+                    skkbot2::log::info(
+                        "executeTick paused (player dead): tick={} liveY={:.1f}",
+                        effTick, m_player1 ? m_player1->getPositionY() : 0.f);
+                }
+            }
             return;
         }
 
@@ -2813,15 +3096,33 @@ class $modify(MacroEnginePlayerObject, PlayerObject) {
         auto* playLayer = PlayLayer::get();
         auto* engine = ReplayEngine::get();
 
+        bool const stageProbe = playLayer && this == playLayer->m_player1
+            && g_pinStage.tick >= 0 && g_pinStage.updN < 2;
+        if (stageProbe) {
+            g_pinStage.updInY[g_pinStage.updN] = getPositionY();
+            g_pinStage.updInMPosY[g_pinStage.updN] = m_position.y;
+        }
+        auto stageProbeExit = [&]() {
+            if (stageProbe) {
+                g_pinStage.updOutY[g_pinStage.updN] = getPositionY();
+                g_pinStage.updOutMPosY[g_pinStage.updN] = m_position.y;
+                ++g_pinStage.updN;
+            }
+        };
+
         if (!playLayer || !engine || engine->simulatingPath || !engine->hasQueuedSubstepTick()) {
             if (!engine || !engine->substepMidStep) {
                 resetQueuedSubstepVisualState();
             }
-            return PlayerObject::update(stepDelta);
+            PlayerObject::update(stepDelta);
+            stageProbeExit();
+            return;
         }
 
         if (engine->substepMidStep || this != playLayer->m_player1) {
-            return PlayerObject::update(stepDelta);
+            PlayerObject::update(stepDelta);
+            stageProbeExit();
+            return;
         }
 
         engine->simulateQueuedSubstepTick(
@@ -2831,6 +3132,7 @@ class $modify(MacroEnginePlayerObject, PlayerObject) {
             stepDelta,
             engine->queuedSubstepSegments
         );
+        stageProbeExit();
     }
 
     void updateRotation(float t) {

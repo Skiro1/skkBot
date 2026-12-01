@@ -10,6 +10,7 @@
 #include "core/seam_phase_probe.hpp"
 #include "core/rng_lock.hpp"
 #include "physics/step_grid_hooks.hpp"
+#include "../hacks/physicsbypass.hpp"
 
 #include "skkBot.hpp"
 #include "core/broken_object_tracker.hpp"
@@ -463,6 +464,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
                 oldPrimary, pinned, pinned);
         }
 
+        resetSimulationTimingState();
         const auto tEntry0 = std::chrono::steady_clock::now();
         PlayLayer::resetLevel();
         const auto tEntry1 = std::chrono::steady_clock::now();
@@ -470,6 +472,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             std::chrono::duration<double>(tEntry1 - tEntry0).count();
         skkbot2::log::info("[SKC] entry perf: vanilla resetLevel took {:.3f} s",
             entrySec);
+        resetSimulationTimingState();
         if (!stitch && (bot.isRecording() || bot.isPlaying())) {
             forceLayerSeeds();
             skk::advRandomReseed(skk::currentAttemptSeed());
@@ -505,7 +508,9 @@ class $modify(SkcPlayLayer, PlayLayer) {
         } else {
             bot.restart();
         }
+        resetSimulationTimingState();
         PlayLayer::fullReset();
+        resetSimulationTimingState();
         bot.reapplySessionAccuracy();
         bot.resumeCaptureAfterReset();
         sanitizeSeamQueueAfterReset(this, "fullReset");
@@ -523,7 +528,9 @@ class $modify(SkcPlayLayer, PlayLayer) {
         } else {
             bot.restart();
         }
+        resetSimulationTimingState();
         PlayLayer::resetLevelFromStart();
+        resetSimulationTimingState();
         if (bot.isRecording() || bot.isPlaying()) {
             forceLayerSeeds();
             skk::advRandomReseed(skk::currentAttemptSeed());
@@ -1100,12 +1107,18 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
 
             if (probeFrame / 100 != m_fields->probeDigestIdx) {
                 m_fields->probeDigestIdx = probeFrame / 100;
+                auto* trackedPortal = m_fields->portalTracked;
+                const double carryNow = skkbot2::getExtraDelta();
+                const double dirDt = static_cast<double>(
+                    cocos2d::CCDirector::sharedDirector()->getDeltaTime());
                 skkbot2::log::debug(
                     "[SKC] digest f={} rec={} play={} rot={:a} rotSpeed={:a} "
                     "slopeRot={:a} slopeAngle={:a} slopeVel={:a} "
                     "curSlopeYVel={:a} cwId={} onSlope={} wasSlope={} "
                     "locked={} dash={} rotating={} ballRot2={} "
-                    "jumpBuf={} lastCB={} ud={} step={}",
+                    "jumpBuf={} lastCB={} ud={} step={} "
+                    "x={:.3f} y={:.3f} vy={:a} lt={:.6f} prog={} "
+                    "p2926r={:.4f} p2926y={:.4f} carry={:.7f} dt={:.6f}",
                     probeFrame,
                     bot.isRecording() ? 1 : 0, bot.isPlaying() ? 1 : 0,
                     static_cast<double>(probeRot),
@@ -1124,7 +1137,15 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
                     m_player1->m_jumpBuffered ? 1 : 0,
                     m_player1->m_lastCollisionBottom,
                     m_player1->m_isUpsideDown ? 1 : 0,
-                    m_currentStep);
+                    m_currentStep,
+                    static_cast<double>(m_player1->getPositionX()),
+                    static_cast<double>(m_player1->getPositionY()),
+                    static_cast<double>(m_player1->m_yVelocity),
+                    static_cast<double>(m_gameState.m_levelTime),
+                    m_gameState.m_currentProgress,
+                    trackedPortal ? static_cast<double>(trackedPortal->getRotation()) : -999.0,
+                    trackedPortal ? static_cast<double>(trackedPortal->getPositionY()) : -999.0,
+                    carryNow, dirDt);
             }
         }
 
@@ -1388,7 +1409,8 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
                     std::fabs(cs - m_fields->portalMovePrevS) > 0.0005f) {
                     skkbot2::log::info(
                         "[SKC] portal-move f={} rec={} play={} batch={} "
-                        "({:.7f},{:.7f}) s={:.7f} -> ({:.7f},{:.7f}) s={:.7f} r={:.4f}",
+                        "({:.7f},{:.7f}) s={:.7f} -> ({:.7f},{:.7f}) s={:.7f} r={:.4f} "
+                        "lt={:.6f} step={} carry={:.7f}",
                         FrameClock::get().getFrame(),
                         bot.isRecording() ? 1 : 0, bot.isPlaying() ? 1 : 0,
                         skkbot2::skcprobe::g_batchStep,
@@ -1399,7 +1421,10 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
                         m_fields->portalMovePrevS,
                         static_cast<double>(cx), static_cast<double>(cy),
                         static_cast<double>(cs),
-                        static_cast<double>(tracked->getRotation()));
+                        static_cast<double>(tracked->getRotation()),
+                        static_cast<double>(m_gameState.m_levelTime),
+                        m_currentStep,
+                        skkbot2::getExtraDelta());
                     m_fields->portalMovePrevX = cx;
                     m_fields->portalMovePrevY = cy;
                     m_fields->portalMovePrevS = cs;

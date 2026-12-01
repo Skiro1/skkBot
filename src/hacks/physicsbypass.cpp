@@ -894,6 +894,22 @@ namespace {
         planner.accumulated = *extraDelta;
         int64_t wantedSteps = static_cast<int64_t>(planner.planSteps(timestep));
         engine->sampleWantSum += static_cast<double>(wantedSteps) * timestep;
+
+        if (frameDt > 0.5) {
+            static double lastBigDtLogWall = 0.0;
+            const double nowWall = skkbot2::hot::now();
+            if (nowWall - lastBigDtLogWall >= 2.0) {
+                lastBigDtLogWall = nowWall;
+                skkbot2::log::warn(
+                    "[TPS-HITCH] frameDt={:.6f}s wantedSteps={} timestep={:.9f} extraDelta={:.9f} "
+                    "locked={} render={} levelTime={:.6f} frameEntryTick={}",
+                    frameDt, wantedSteps, timestep, *extraDelta,
+                    locked,
+                    skkbot2::render::Renderer::get().isRecording(),
+                    layer->m_gameState.m_levelTime,
+                    engine->frameEntryTick);
+            }
+        }
         static double emaStepCost = 0.0;
         constexpr int64_t kMinStepsPerFrame = 8;
         const auto& gui = skkbot2::gui::get();
@@ -965,7 +981,18 @@ namespace {
             const double backlog = static_cast<double>(wantedSteps - steps) * timestep;
             ++engine->lockBacklogDrops;
             engine->lockBacklogDropped += backlog;
-            (void)backlog;
+            static double lastBacklogLogWall = 0.0;
+            const double nowWall = skkbot2::hot::now();
+            if (nowWall - lastBacklogLogWall >= 2.0) {
+                lastBacklogLogWall = nowWall;
+                skkbot2::log::warn(
+                    "[TPS-BACKLOG] wantedSteps={} served={} droppedSteps={} backlog={:.6f}s "
+                    "timestep={:.9f} frameDt={:.6f} locked={} render={} levelTime={:.6f}",
+                    wantedSteps, steps, wantedSteps - steps, backlog,
+                    timestep, frameDt, locked,
+                    skkbot2::render::Renderer::get().isRecording(),
+                    layer->m_gameState.m_levelTime);
+            }
         }
         if (steps >= wantedSteps) {
             if (engine->emaFrameTime <= 0.0) {
@@ -1224,6 +1251,12 @@ void dropCarry() {
     if (auto* play = PlayLayer::get()) {
         play->m_extraDelta = 0.0f;
     }
+}
+
+namespace skkbot2 {
+double getExtraDelta() {
+    return g_extraDelta;
+}
 }
 
 class $modify(TickControlPlayLayer, PlayLayer) {

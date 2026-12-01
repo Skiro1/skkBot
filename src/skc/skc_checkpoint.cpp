@@ -417,6 +417,16 @@ std::optional<uint32_t> PracticeFix::apply(
     playLayer->m_gameState.m_timeModRelated = state.timeModRelated;
     playLayer->m_gameState.m_timeModRelated2 = state.timeModRelated2;
     playLayer->m_gameState.m_gravityRelated = state.gravityRelated;
+    if (state.hasLayerState) {
+        playLayer->m_gameState.m_isFreeMode = state.isFreeMode;
+        playLayer->m_gameState.m_disableCameraGridSnap = state.disableCameraGridSnap;
+        playLayer->m_gameState.m_flyGroundActive = state.flyGroundActive;
+        playLayer->m_gameState.m_cameraPadding = state.cameraPadding;
+        playLayer->m_gameState.m_cameraEasing = state.cameraEasing;
+        playLayer->m_gameState.m_flyCameraY = state.flyCameraY;
+        playLayer->m_gameState.m_flyCameraTargetY = state.flyCameraTargetY;
+        playLayer->m_gameState.m_lastModeHeight = state.lastModeHeight;
+    }
     if (auto* pl = PlayLayer::get()) {
         pl->m_attemptTime = state.attemptTime;
     }

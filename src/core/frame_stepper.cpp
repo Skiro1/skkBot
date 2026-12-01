@@ -229,6 +229,7 @@ bool FrameStepper::restorePreviousFrameState(PlayLayer* pl, int stepsBack) {
         for (int i = 0; i < 4; ++i) pl->m_player1->m_holdingButtons[i] = snap.p1_holdingButtons[i];
         pl->m_player1->m_yVelocity = snap.p1_yVelocity;
         pl->m_player1->setPosition(snap.p1_pos);
+        pl->m_player1->m_position = snap.p1_pos;
         pl->m_player1->setRotation(snap.p1_rot);
         pl->m_player1->m_isDead = false;
         pl->m_player1->setOpacity(255);
@@ -238,6 +239,7 @@ bool FrameStepper::restorePreviousFrameState(PlayLayer* pl, int stepsBack) {
         for (int i = 0; i < 4; ++i) pl->m_player2->m_holdingButtons[i] = snap.p2_holdingButtons[i];
         pl->m_player2->m_yVelocity = snap.p2_yVelocity;
         pl->m_player2->setPosition(snap.p2_pos);
+        pl->m_player2->m_position = snap.p2_pos;
         pl->m_player2->setRotation(snap.p2_rot);
         pl->m_player2->m_isDead = false;
         pl->m_player2->setOpacity(255);

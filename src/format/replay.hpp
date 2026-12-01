@@ -268,6 +268,8 @@ struct PlaybackAnchor {
     AnchorRngState rng;
     uint8_t player1LatchMask = 0;
     uint8_t player2LatchMask = 0;
+    bool hasCameraModeState = false;
+    bool isFreeMode = false;
 
     bool hasAbsoluteTime() const {
         return std::isfinite(timeSeconds) && timeSeconds >= 0.0;
@@ -427,6 +429,14 @@ struct CheckpointStateBundle {
     bool timeModRelated2 = false;
     bool gravityRelated = false;
     double attemptTime = 0.0;
+    bool isFreeMode = false;
+    bool disableCameraGridSnap = false;
+    bool flyGroundActive = false;
+    float cameraPadding = 0.0f;
+    float cameraEasing = 0.0f;
+    float flyCameraY = 0.0f;
+    float flyCameraTargetY = 0.0f;
+    float lastModeHeight = 0.0f;
     bool hasLayerState = false;
 };
 
