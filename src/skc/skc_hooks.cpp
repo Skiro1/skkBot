@@ -328,6 +328,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
         skkbot2::seam_probe::skcCenters.clear();
         skkbot2::seam_probe::skkCenters.clear();
         skk::advRandomClear();
+        BrokenObjectTracker::get().clear();
         skcResetPortalCache();
         PracticeFix::get().clear();
         FrameClock::get().reset();
@@ -421,6 +422,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
 
         if (!stitch) {
             FrameClock::get().reset();
+            BrokenObjectTracker::get().clear();
             fix.clear();
 
             if (bot.isPlaybackArmed()) {
@@ -494,6 +496,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             bot.getInputCount(), bot.isRecording() ? "RECORD"
                 : (bot.isPlaying() ? "PLAY" : "idle"));
         FrameClock::get().reset();
+        BrokenObjectTracker::get().clear();
         PracticeFix::get().clear();
         if (bot.isPlaybackArmed()) {
             bot.startPlayback();
@@ -511,6 +514,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
     void resetLevelFromStart() {
         auto& bot = Bot::get();
         FrameClock::get().reset();
+        BrokenObjectTracker::get().clear();
         PracticeFix::get().clear();
         if (bot.isPlaybackArmed()) {
             bot.startPlayback();
@@ -541,6 +545,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             wipe ? "wipe clock+snapshots" : "KEEP clock+snapshots");
         if (wipe) {
             FrameClock::get().reset();
+            BrokenObjectTracker::get().clear();
             PracticeFix::get().clear();
         }
         if (!bot.isEnabled() && !bot.isPlaybackArmed()) {
@@ -597,6 +602,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             bot.onLevelExit();
         }
         skk::advRandomClear();
+        BrokenObjectTracker::get().clear();
         skcResetPortalCache();
         PracticeFix::get().clear();
         FrameClock::get().reset();

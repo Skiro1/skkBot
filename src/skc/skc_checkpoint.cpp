@@ -437,6 +437,14 @@ std::optional<uint32_t> PracticeFix::apply(
         }
     }
 
+    BrokenObjectTracker::get().setBrokenObjects(state.brokenObjects);
+    for (auto* obj : state.brokenObjects) {
+        if (!obj) continue;
+        obj->m_isDisabled = true;
+        obj->m_isDisabled2 = true;
+        obj->setOpacity(0.0f);
+    }
+
     if (engine) {
         engine->restoreLockedRngState(state.rng.fastRandState);
         engine->restoreLockedShakeState(state.rng.shakeState);

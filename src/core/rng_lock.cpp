@@ -74,6 +74,7 @@ void advRandomRegister(uint64_t* statePtr, int uniqueID) {
 }
 
 void advRandomReseed(uint64_t seedBase) {
+    skkbot2::log::info("[RNG] advRandomReseed seedBase={:#x} entries={}", seedBase, g_advRandom.size());
     for (auto& e : g_advRandom) {
         if (e.statePtr) {
             *e.statePtr = seedBase ^ (static_cast<uint64_t>(e.uniqueID) * 2137ULL);
@@ -83,6 +84,7 @@ void advRandomReseed(uint64_t seedBase) {
 
 void advRandomRestore(std::vector<uint64_t> const& savedStates) {
     size_t count = std::min(g_advRandom.size(), savedStates.size());
+    skkbot2::log::info("[RNG] advRandomRestore saved={} registered={} applied={}", savedStates.size(), g_advRandom.size(), count);
     for (size_t i = 0; i < count; ++i) {
         if (g_advRandom[i].statePtr) {
             *g_advRandom[i].statePtr = savedStates[i];

@@ -1,3 +1,11 @@
+# v0.1.66 (2026-12-01)
+SKC practice checkpoint restore fix for broken objects.
+
+## Fixes
+- **Fixed SKC practice checkpoint restore (broken objects)**: SKC `PracticeFix` now re-disables broken objects and syncs `BrokenObjectTracker` on checkpoint restore, matching SKK/Silicate/GucciBot behavior. `BrokenObjectTracker` is also cleared on SKC wipe/reset paths to avoid stale pointers across attempts. This reduces object-state desync risk on move-trigger-heavy levels during practice restore.
+
+---
+
 # v0.1.65 (2026-12-01)
 Fast Render throughput improvements and render audio NRT fixes (thanks to Silicate by peony for the audio reference).
 
