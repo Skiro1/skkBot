@@ -1,3 +1,16 @@
+# v0.1.71 (2026-12-05)
+Timing/render stability update: SKK LD/RT parity with SKC, timewarp/tick-plan fixes, and render safety check.
+
+## Fixes
+- **SKK timing (LD/RT parity with SKC)**: active SKK sessions (record/play/armed) now use the same forced deterministic-grid timing path as SKC, while respecting the GUI Lock Delta / Real Time choice. This makes SKK timing handling consistent with SKC instead of taking the old non-forced path.
+- **Fixed timewarp/tick timing (BUG-215, follow-ups)**: fixed mid-batch `m_timeWarp` levelTime jumps, restored the per-step warp/tick loop to remove warp-trigger jerks, and corrected warp/planner handling for GD 2.2 timewarp range `0.1..2.0`.
+- **Fixed TPS audit timing issues (p2/p3/p5)**: neutralize `m_extraDelta`/`m_resumeTimer` during forced per-step plans, consume `resumeTimer>0` naturally without breaking the plan, and enrich `[DRIFT]` diagnostics with timing context (`lt/warp/extraDelta/resumeTimer/...`).
+- **Fixed render start on low disk space**: renderer now checks free space in the videos directory before starting (requires at least 256 MB) and shows a clear error instead of starting a render that may fail mid-way.
+- **Render stop timing cleanup**: after render stop, reset `CCScheduler::setNextDeltaTimeZero` (Quartz/Silicate parity).
+
+---
+
+
 # v0.1.7 (2026-12-02)
 SKK playback m_position/post-collision repin and SKC reset timing-carry diagnostics (live retest pending).
 

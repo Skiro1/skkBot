@@ -422,12 +422,32 @@ namespace {
         return bot.isRecording() || bot.isPlaying() || bot.isPlaybackArmed();
     }
 
+    static bool skkDeterministicGrid() {
+        auto* engine = ReplayEngine::get();
+        return engine && (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE || engine->pendingPlaybackStart);
+    }
+
+    static bool deterministicGridForce() {
+        return skcDeterministicGrid() || skkDeterministicGrid();
+    }
+
     static void logDeterministicGridToast() {
         static bool logged = false;
         if (logged) return;
         logged = true;
         skkbot2::log::info(
             "[SKC] deterministic step grid engaged (BUG-93); the timing "
+            "mode follows the GUI row: Lock Delta = learned display cadence "
+            "constant, Real Time = measured wall frame time - steps stay "
+            "1/tps in both");
+    }
+
+    static void logSkkDeterministicGridToast() {
+        static bool logged = false;
+        if (logged) return;
+        logged = true;
+        skkbot2::log::info(
+            "[SKK] deterministic step grid engaged (SKC parity); the timing "
             "mode follows the GUI row: Lock Delta = learned display cadence "
             "constant, Real Time = measured wall frame time - steps stay "
             "1/tps in both");
@@ -540,24 +560,28 @@ namespace {
 
             const auto& gui = skkbot2::gui::get();
             const bool skcForce = skcDeterministicGrid();
+            const bool skkForce = skkDeterministicGrid();
+            const bool gridForce = skcForce || skkForce;
             if (skcForce) {
                 logDeterministicGridToast();
+            } else if (skkForce) {
+                logSkkDeterministicGridToast();
             }
-            const bool skcRealTime =
-                skcForce && gui.realTime && !gui.lockDelta;
+            const bool forcedRealTime =
+                gridForce && gui.realTime && !gui.lockDelta;
             const bool lockDeltaActive =
-                (skcForce && !skcRealTime) ||
-                (!skcForce && gui.lockDelta && !gui.realTime);
-            const bool realTimeActive = !skcForce
+                (gridForce && !forcedRealTime) ||
+                (!gridForce && gui.lockDelta && !gui.realTime);
+            const bool realTimeActive = !gridForce
                 ? (gui.realTime && !gui.lockDelta)
-                : skcRealTime;
+                : forcedRealTime;
             const bool rendering = skkbot2::render::Renderer::get().isRecording();
 
             float frame_dt = rawDt;
             const double rawDtForAudit = static_cast<double>(rawDt);
             double dwmDtForAudit = static_cast<double>(frame_dt);
 #if defined(GEODE_IS_WINDOWS)
-            if (!rendering && !skcForce) {
+            if (!rendering && !gridForce) {
                 frame_dt = static_cast<float>(skkbot2::timing::refresh_frame_time(frame_dt));
                 dwmDtForAudit = static_cast<double>(frame_dt);
             }
@@ -570,7 +594,7 @@ namespace {
             if (!rendering && !realTimeActive && frame_dt > 0.25f) {
                 frame_dt = 0.25f;
             }
-            if (!rendering && realTimeActive && !skcForce &&
+            if (!rendering && realTimeActive && !gridForce &&
                 wallGapNow > 0.0f) {
                 const double stallCapSeconds =
                     60.0 * static_cast<double>(step);
@@ -887,7 +911,7 @@ namespace {
             }
         }
 
-        double timeWarp = std::clamp(static_cast<double>(layer->m_gameState.m_timeWarp), 0.0, 1.0);
+        double timeWarp = std::clamp(static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
         double timestep = engine->fixedPhysicsDelta(timeWarp);
 
         TickStepPlanner planner;
@@ -914,21 +938,23 @@ namespace {
         constexpr int64_t kMinStepsPerFrame = 8;
         const auto& gui = skkbot2::gui::get();
         const bool skcForce = skcDeterministicGrid();
-        const bool skcRealTime =
-            skcForce && gui.realTime && !gui.lockDelta;
+        const bool skkForce = skkDeterministicGrid();
+        const bool gridForce = skcForce || skkForce;
+        const bool forcedRealTime =
+            gridForce && gui.realTime && !gui.lockDelta;
         const bool lockDeltaActive =
-            (skcForce && !skcRealTime) ||
-            (!skcForce && gui.lockDelta && !gui.realTime);
-        const bool realTimeActive = skcRealTime ||
-            (!skcForce && gui.realTime && !gui.lockDelta);
+            (gridForce && !forcedRealTime) ||
+            (!gridForce && gui.lockDelta && !gui.realTime);
+        const bool realTimeActive = forcedRealTime ||
+            (!gridForce && gui.realTime && !gui.lockDelta);
 
-        const bool lockLocked = skcForce ||
+        const bool lockLocked = gridForce ||
             !skkbot2::render::Renderer::get().isRecording() &&
             (skkbot2::fps::macroHolds() || skkbot2::fps::enabled() || lockDeltaActive);
         const double lockInterval = static_cast<double>(
             cocos2d::CCDirector::sharedDirector()->getAnimationInterval());
         double skcCadence = static_cast<double>(engine->lockLearnedInterval);
-        if (skcForce && skcCadence <= 0.0) {
+        if (gridForce && skcCadence <= 0.0) {
             skcCadence = static_cast<double>(frameDt);
         }
         const double lockPromise = engine->lockLearnedInterval > 0.0f
@@ -936,10 +962,10 @@ namespace {
             : lockInterval;
         double promisedFrame = static_cast<double>(frameDt);
         if (lockLocked && lockInterval > 0.0) {
-            if (skcForce) {
-                promisedFrame = skcRealTime ? static_cast<double>(frameDt)
-                                            : skcCadence;
-            } else if (lockDeltaActive && !skcForce) {
+            if (gridForce) {
+                promisedFrame = forcedRealTime ? static_cast<double>(frameDt)
+                                               : skcCadence;
+            } else if (lockDeltaActive && !gridForce) {
                 promisedFrame = lockPromise;
             } else if (realTimeActive) {
                 promisedFrame = static_cast<double>(frameDt);
@@ -1185,11 +1211,13 @@ namespace {
 #endif
 
         const double planLevelBefore = layer->m_gameState.m_levelTime;
+        int64_t stepsServed = 0;
 #if defined(GEODE_IS_ARM_MAC)
         engine->customTickPlanActive = true;
         for (int64_t i = 0; i < steps; ++i) {
             setExpectedTicks(1);
             layer->GJBaseGameLayer::update(static_cast<float>(timestep));
+            ++stepsServed;
         }
         engine->customTickPlanActive = false;
 #else
@@ -1200,33 +1228,102 @@ namespace {
             batProbe(layer, 0, 0.0, planLevelBefore, engine);
             return;
         }
-        setExpectedTicks(steps);
-        engine->customTickPlanActive = true;
-        const bool deferArt = steps > 1;
-        if (deferArt) {
-            skk::setPlayerArtDeferred(true);
-        }
+                engine->customTickPlanActive = true;
         auto stepStart = std::chrono::steady_clock::now();
-        layer->GJBaseGameLayer::update(static_cast<float>(totalDelta));
-        if (deferArt) {
-            skk::setPlayerArtDeferred(false);
-            if (layer->m_player1) {
-                layer->m_player1->setPosition(layer->m_player1->getPosition());
+#if defined(GEODE_IS_WINDOWS)
+        auto* extraDeltaPtr = reinterpret_cast<double*>(
+            reinterpret_cast<uintptr_t>(layer) + skk::offsets::kFieldExtraDelta.offset);
+        auto* resumeTimerPtr = reinterpret_cast<int*>(
+            reinterpret_cast<uintptr_t>(layer) + skk::offsets::kFieldResumeTimer.offset);
+        if (std::abs(*extraDeltaPtr) > 1e-9 || *resumeTimerPtr > 0) {
+            skkbot2::log::debug("[TPS-PLAN] timing state on entry: extraDelta={:.17g} resumeTimer={} steps={} warp={:.6g}",
+                *extraDeltaPtr, *resumeTimerPtr, steps,
+                static_cast<double>(layer->m_gameState.m_timeWarp));
+        }
+#endif
+        for (int64_t i = 0; i < steps; ++i) {
+#if defined(GEODE_IS_WINDOWS)
+            if (*resumeTimerPtr > 0) {
+                const int savedResume = *resumeTimerPtr;
+                const double savedExtra = *extraDeltaPtr;
+                setExpectedTicks(0);
+                layer->GJBaseGameLayer::update(0.f);
+                *extraDeltaPtr = savedExtra;
+                if (savedResume == *resumeTimerPtr) {
+                    skkbot2::log::warn("[TPS-PLAN] resumeTimer={} did not decrement, breaking plan (stepsServed={}/{})",
+                        savedResume, stepsServed, steps);
+                    break;
+                }
+                continue;
             }
-            if (layer->m_player2) {
-                layer->m_player2->setPosition(layer->m_player2->getPosition());
+            *extraDeltaPtr = 0.0;
+#endif
+            const double stepWarp = std::clamp(
+                static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
+            const double stepDt = engine->fixedPhysicsDelta(stepWarp);
+            setExpectedTicks(1);
+            layer->GJBaseGameLayer::update(static_cast<float>(stepDt));
+            ++stepsServed;
+#if defined(GEODE_IS_WINDOWS)
+            *extraDeltaPtr = 0.0;
+#endif
+            if (i + 1 < steps) {
+                const double ltNow = layer->m_gameState.m_levelTime;
+                if (ltNow < planLevelBefore - 1e-6) break;
             }
         }
+
         engine->customTickPlanActive = false;
-        if (steps > 0) {
+        if (stepsServed > 0) {
             double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - stepStart).count();
-            double perStep = elapsed / static_cast<double>(steps);
-            if (emaStepCost <= 0.0) emaStepCost = perStep;
-            else emaStepCost = emaStepCost * 0.7 + perStep * 0.3;
+            double perStepCost = elapsed / static_cast<double>(stepsServed);
+            if (emaStepCost <= 0.0) emaStepCost = perStepCost;
+            else emaStepCost = emaStepCost * 0.7 + perStepCost * 0.3;
         }
         setExpectedTicks(0);
 #endif
-        batProbe(layer, steps, totalDelta, planLevelBefore, engine);
+        if (stepsServed > 0) {
+            const double afterLT = layer->m_gameState.m_levelTime;
+            const double actualDelta = afterLT - planLevelBefore;
+            const double expectedDelta =
+                static_cast<double>(stepsServed) * engine->fixedSimulationDelta();
+            if (actualDelta > 1e-9 && expectedDelta > 1e-9) {
+                const double ratio = actualDelta / expectedDelta;
+                if (ratio > 20.0 || ratio < 0.05) {
+                } else if (ratio > 1.001) {
+                    layer->m_gameState.m_levelTime =
+                        planLevelBefore + expectedDelta;
+                    static double lastWarpFixLogWall = 0.0;
+                    const double nowWall = skkbot2::hot::now();
+                    if (nowWall - lastWarpFixLogWall >= 1.0) {
+                        lastWarpFixLogWall = nowWall;
+                        skkbot2::log::warn(
+                            "[TPS-WARP] mid-batch timewarp corrected levelTime: "
+                            "steps={} expectedDelta={:.9f} actualDelta={:.9f} ratio={:.6f} "
+                            "warp={:.6f} levelTime {:.6f}->{:.6f} render={}",
+                            stepsServed, expectedDelta, actualDelta, ratio,
+                            static_cast<double>(layer->m_gameState.m_timeWarp),
+                            afterLT, planLevelBefore + expectedDelta,
+                            skkbot2::render::Renderer::get().isRecording());
+                    }
+                } else if (ratio < 0.999) {
+                    static double lastWarpUpLogWall = 0.0;
+                    const double nowWall = skkbot2::hot::now();
+                    if (nowWall - lastWarpUpLogWall >= 2.0) {
+                        lastWarpUpLogWall = nowWall;
+                        skkbot2::log::warn(
+                            "[TPS-WARP] mid-batch levelTime shortfall (not corrected): "
+                            "steps={} expectedDelta={:.9f} actualDelta={:.9f} ratio={:.6f} "
+                            "warp={:.6f} levelTime {:.6f} render={}",
+                            stepsServed, expectedDelta, actualDelta, ratio,
+                            static_cast<double>(layer->m_gameState.m_timeWarp),
+                            afterLT,
+                            skkbot2::render::Renderer::get().isRecording());
+                    }
+                }
+            }
+        }
+        batProbe(layer, stepsServed, totalDelta, planLevelBefore, engine);
     }}
 
 void resetSimulationTimingState() {
@@ -1493,7 +1590,7 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
 
             g_extraDelta = 0.0;
             const double timestep = engine->fixedPhysicsDelta(
-                std::clamp<double>(pl->m_gameState.m_timeWarp, 0.0, 1.0));
+                std::clamp<double>(pl->m_gameState.m_timeWarp, 0.1, 2.0));
             setExpectedTicks(1);
             engine->customTickPlanActive = true;
             skk::StepGridEnforcement enforcement(1, timestep);
@@ -1533,7 +1630,7 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
                 return 0.0;
             }
             const double perStep = engine->fixedPhysicsDelta(
-                std::clamp<double>(m_gameState.m_timeWarp, 0.0, 1.0));
+                std::clamp<double>(m_gameState.m_timeWarp, 0.1, 2.0));
 #if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_INTEL_MAC)
             return perStep * static_cast<double>(g_expectedTicks);
 #else

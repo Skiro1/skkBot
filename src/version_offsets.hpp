@@ -27,6 +27,13 @@ struct Site {
     const char* module;
 };
 
+struct FieldOffset {
+    const char* name;
+    uintptr_t offset;
+    const char* semantics;
+    const char* source;
+};
+
 
 inline constexpr Site kTpsExpectedTicks{
     "tps.expected_ticks",
@@ -53,6 +60,20 @@ inline constexpr Site kStepGridRestoreDt{
     "пост-цикловое восстановление фактически потреблённого dt (xmm9)",
     "silicate-мидхуки, байты сверены по бинарю 2.2091 (Xenon alpha.21: 0x341BC7)",
     "gd",
+};
+
+
+inline constexpr FieldOffset kFieldExtraDelta{
+    "gjbgl.m_extraDelta",
+    0x3350,
+    "double m_extraDelta: аккумулятор getModifiedDelta (dt+extraDelta -> round(total/timestep))",
+    "SleuthRE 2.2091 sub_140340630: *(double*)(a1+13136); sub_1403406D0:13136 reset",
+};
+inline constexpr FieldOffset kFieldResumeTimer{
+    "gjbgl.m_resumeTimer",
+    0x33A4,
+    "int m_resumeTimer: при >0 getModifiedDelta декрементирует и обнуляет dt (freeze physics)",
+    "SleuthRE 2.2091 sub_140340630: *(int*)(a1+13220); sub_1403406D0:13220 checks",
 };
 
 inline constexpr Site kRngTeleport{

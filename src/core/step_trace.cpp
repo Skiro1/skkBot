@@ -2,6 +2,7 @@
 #include "core/seam_journal.hpp"
 
 #include "core/paths.hpp"
+#include "version_offsets.hpp"
 #include "skkBot.hpp"
 #include "utils.hpp"
 
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 
 namespace skkbot2::step_trace {
 namespace {
@@ -95,15 +97,45 @@ struct DriftChecker {
 
         reported = true;
         const char* bot = isSkc ? "SKC" : "SKK";
+        const double levelTime = layer->m_gameState.m_levelTime;
+        const double timeWarp = static_cast<double>(layer->m_gameState.m_timeWarp);
+        const double queuedTimeWarp = static_cast<double>(layer->m_gameState.m_queuedTimeWarp);
+        double extraDelta = std::numeric_limits<double>::quiet_NaN();
+        int resumeTimer = -1;
+#if defined(GEODE_IS_WINDOWS)
+        extraDelta = *reinterpret_cast<double*>(
+            reinterpret_cast<uintptr_t>(layer) + skk::offsets::kFieldExtraDelta.offset);
+        resumeTimer = *reinterpret_cast<int*>(
+            reinterpret_cast<uintptr_t>(layer) + skk::offsets::kFieldResumeTimer.offset);
+#endif
+        auto btnMask = [](PlayerObject* p) -> unsigned {
+            if (!p) return 0u;
+            unsigned m = 0u;
+            for (int b = 1; b <= 3; ++b) {
+                auto it = p->m_holdingButtons.find(b);
+                if (it != p->m_holdingButtons.end() && it->second) m |= 1u << (b - 1);
+            }
+            return m;
+        };
+        const unsigned p1Held = btnMask(layer->m_player1);
+        const unsigned p2Held = btnMask(layer->m_player2);
         geode::log::warn(
             "[DRIFT] {} first exact RECORD/PLAY mismatch at frame {}: "
             "P1 rec=({:.9g},{:.9g}) vy={:.17g} play=({:.9g},{:.9g}) vy={:.17g}; "
             "P2 present rec={} play={} rec=({:.9g},{:.9g}) vy={:.17g} "
-            "play=({:.9g},{:.9g}) vy={:.17g}",
+            "play=({:.9g},{:.9g}) vy={:.17g}; "
+            "ctx lt={:.9g} warp={:.6g} queuedWarp={:.6g} extraDelta={:.17g} resumeTimer={} "
+            "held p1={} p2={} dead1={} dead2={} onGround1={} onGround2={}",
             bot, frame, reference.p1x, reference.p1y, reference.p1vy,
             now.p1x, now.p1y, now.p1vy, reference.hasP2, now.hasP2,
             reference.p2x, reference.p2y, reference.p2vy,
-            now.p2x, now.p2y, now.p2vy);
+            now.p2x, now.p2y, now.p2vy,
+            levelTime, timeWarp, queuedTimeWarp, extraDelta, resumeTimer,
+            p1Held, p2Held,
+            layer->m_player1 ? layer->m_player1->m_isDead : false,
+            layer->m_player2 ? layer->m_player2->m_isDead : false,
+            layer->m_player1 ? layer->m_player1->m_isOnGround : false,
+            layer->m_player2 ? layer->m_player2->m_isOnGround : false);
     }
 };
 

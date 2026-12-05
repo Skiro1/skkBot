@@ -1790,7 +1790,7 @@ bool syncAccuracyFromGame() {
         if (!std::isfinite(timeWarp)) {
             return 0.0;
         }
-        const double warp = std::clamp(timeWarp, 0.0, 1.0);
+        const double warp = std::clamp(timeWarp, 0.1, 2.0);
         const float physicsStep = static_cast<float>(fixedSimulationDelta() * warp);
         return static_cast<double>(physicsStep);
     }

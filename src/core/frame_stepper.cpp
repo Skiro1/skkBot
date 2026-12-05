@@ -489,7 +489,7 @@ bool FrameStepper::updateScheduler(cocos2d::CCScheduler* scheduler, float dt) {
         float warped = static_cast<float>(engine->fixedPhysicsDelta());
         if (auto* pl2 = PlayLayer::get()) {
             const double warp =
-                std::clamp(static_cast<double>(pl2->m_gameState.m_timeWarp), 0.0, 1.0);
+                std::clamp(static_cast<double>(pl2->m_gameState.m_timeWarp), 0.1, 2.0);
             const float scaled = static_cast<float>(engine->fixedPhysicsDelta(warp));
             if (scaled > 0.0f && std::isfinite(scaled)) {
                 warped = scaled;

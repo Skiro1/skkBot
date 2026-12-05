@@ -1605,6 +1605,21 @@ bool Renderer::begin(PlayLayer* layer) {
     std::error_code ec;
     fs::create_directories(vidDir, ec);
 
+    {
+        std::error_code sec;
+        const auto sp = fs::space(vidDir, sec);
+        constexpr std::uintmax_t kMinFreeBytes = 256ull * 1024ull * 1024ull;
+        if (!sec && sp.available < kMinFreeBytes) {
+            m_error = "not enough disk space in " + skk::pathToUtf8(vidDir) +
+                      " (need at least 256 MB, free " +
+                      std::to_string(static_cast<unsigned long long>(sp.available / (1024ull * 1024ull))) + " MB)";
+            skkbot2::log::error("[RENDER] {}", m_error);
+            return false;
+        } else if (sec) {
+            skkbot2::log::warn("[RENDER] could not query free disk space for '{}': {}", skk::pathToUtf8(vidDir), sec.message());
+        }
+    }
+
     auto now = std::chrono::system_clock::now();
     auto nowTT = std::chrono::system_clock::to_time_t(now);
     std::tm tm{};
@@ -2674,6 +2689,9 @@ void Renderer::stop() {
 
     restoreView();
     restoreVsyncAfterRender();
+    if (auto* director = cocos2d::CCDirector::sharedDirector()) {
+        director->setNextDeltaTimeZero(true);
+    }
     skkbot2::log::info("[RENDER] view restored {}x{}", m_windowW, m_windowH);
 }
 
