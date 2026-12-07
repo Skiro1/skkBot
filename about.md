@@ -39,7 +39,7 @@ that replaces the cocos frontend of the old skkBot.
   `geode/mods/skiro1.skk-bot/ffmpeg/` on the fly.
   Manual link: [GitHub dll.zip](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.zip).
 - **Modern ImGui GUI**: intuitive modern interface with tab navigation (Record,
-  Assist, Video, Settings), macro search, Solid background toggle, theme customization,
+  Assist, Video, Settings), Beta UI left-tabs layout (default on, can be disabled in Settings -> Cosmetics -> Beta UI), macro search, Solid background toggle, theme customization,
   custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG),
   and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,

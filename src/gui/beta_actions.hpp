@@ -144,13 +144,13 @@ inline bool importForeignMacroIntoSkc(std::string const& ext,
     auto foreignAdopt = [](skk::skc::Macro macro, std::string const& n,
                            uint32_t levelId = 0, std::string levelName = {}) {
         auto& gui = skkbot2::gui::get();
-        if (gui.lockDelta || !gui.realTime) {
-            gui.lockDelta = false;
-            gui.realTime = true;
-            Mod::get()->setSavedValue("gui_timing_lock_delta", false);
-            Mod::get()->setSavedValue("gui_timing_real_time", true);
+        if (!gui.lockDelta || gui.realTime) {
+            gui.lockDelta = true;
+            gui.realTime = false;
+            Mod::get()->setSavedValue("gui_timing_lock_delta", true);
+            Mod::get()->setSavedValue("gui_timing_real_time", false);
             dropCarry();
-            skkbot2::log::info("skkBot2: foreign import -> Timing Mode REAL TIME (auto)");
+            skkbot2::log::info("skkBot2: foreign import -> Timing Mode LOCK DELTA (auto)");
         }
         if (auto* engine = ReplayEngine::get()) {
             if (macro.physics21 || macro.header.physics21) {

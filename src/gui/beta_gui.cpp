@@ -96,6 +96,8 @@ struct State {
     bool shellWasOpen = false;
     float shellCloseT = 0.0f;
 
+    bool leftTabs = true;
+
     skkbot2::render::Renderer::RenderSettings render{};
     std::string renderEncoder;
     bool renderInit = false;
@@ -469,6 +471,63 @@ void drawTopTabs(ImDrawList* draw, ImVec2 min, float width, float headerH, float
                         indH * 0.5f);
 }
 
+void drawLeftTabs(ImDrawList* draw, ImVec2 min, float width, float height, float k) {
+    ImFont* mf = mono();
+    const float kt = uiTextScale();
+    const float size = pxSize(11.0f * kt);
+    const float spacing = 1.1f * k;
+    const float rowH = 44.0f * k;
+    const float topPad = 16.0f * k;
+    int hoveredTab = -1;
+    for (int i = 0; i < kTabCount; ++i) {
+        const float y = min.y + topPad + i * rowH;
+        ImGui::SetCursorScreenPos(ImVec2(min.x, y));
+        ImGui::InvisibleButton((std::string("##beta_ltab") + std::to_string(i)).c_str(),
+                               ImVec2(width, rowH));
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            state().tab = static_cast<Tab>(i);
+            dropdownOpenId() = 0;
+        }
+        if (ImGui::IsItemHovered()) {
+            hoveredTab = i;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        }
+    }
+
+    const int act = static_cast<int>(state().tab);
+    const ImGuiID tbase = ImGui::GetID("##beta_ltabs");
+    for (int i = 0; i < kTabCount; ++i) {
+        const float y = min.y + topPad + i * rowH;
+        const float tgt = i == act ? 2.0f : i == hoveredTab ? 1.0f : 0.0f;
+        const float tv = animF(tbase + static_cast<ImGuiID>(i) + 0x1000, tgt, 14.0f);
+        const ImU32 col = tv < 1.0f
+            ? mixColor(theme::Muted, theme::AccentLight, tv)
+            : mixColor(theme::AccentLight, theme::Text, tv - 1.0f);
+        const float textH = mf ? mf->CalcTextSizeA(size, FLT_MAX, 0.0f, kTabNames[i]).y
+                               : ImGui::GetFontSize();
+        const float textW = spacedWidth(mf, size, kTabNames[i], spacing);
+        const float tx = min.x + (width - textW) * 0.5f;
+        spacedText(draw, mf, size, ImVec2(tx, y + (rowH - textH) * 0.5f),
+                   kTabNames[i], col, spacing);
+    }
+
+    const int target = hoveredTab >= 0 ? hoveredTab : act;
+    const float indY = animF(tbase + 0x2000,
+                             min.y + topPad + target * rowH + rowH * 0.5f, 32.0f);
+    const bool previewing = hoveredTab >= 0 && hoveredTab != act;
+    const float switchAmt = anim01(tbase + 0x2002, previewing ? 1.0f : 0.0f, 14.0f);
+    const ImU32 indCol = previewing
+        ? mixColor(theme::rgbText(240, 242, 247), theme::AccentLight, switchAmt)
+        : theme::rgbText(240, 242, 247);
+    const float indW = 2.0f * k;
+    const float indHh = 22.0f * k;
+    const float ix = min.x + 6.0f * k;
+    drawSoftHalo(draw, ImVec2(ix, indY - indHh * 0.5f), ImVec2(ix + indW, indY + indHh * 0.5f),
+                 indW * 0.5f, theme::Accent, 0.45f, k);
+    draw->AddRectFilled(ImVec2(ix, indY - indHh * 0.5f), ImVec2(ix + indW, indY + indHh * 0.5f),
+                        indCol, indW * 0.5f);
+}
+
 
 bool sectionHeading(ImDrawList* draw, ImVec2 origin, float width, float y,
                     const char* title, bool open, const char* endLabel,
@@ -543,9 +602,10 @@ bool sectionHeading(ImDrawList* draw, ImVec2 origin, float width, float y,
 }
 
 
-void drawFooter(ImDrawList* draw, ImVec2 min, ImVec2 max, float footerH, float k) {
+void drawFooter(ImDrawList* draw, ImVec2 min, ImVec2 max, float footerH, float k,
+                ImDrawFlags round = ImDrawFlags_RoundCornersBottom) {
     draw->AddRectFilled(min, max, theme::FooterBg, 28.0f * k,
-                        ImDrawFlags_RoundCornersBottom);
+                        round);
     draw->AddLine(ImVec2(min.x, min.y), ImVec2(max.x, min.y), theme::LineFooter, 1.0f);
 
     const float cy = min.y + footerH * 0.5f;
@@ -3004,28 +3064,30 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
                            : ImGui::GetFontSize();
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
-    const float totalRowsH = rowH * 8.0f + rowGap * 7.0f + 44.0f * k;
+    const float totalRowsH = rowH * 9.0f + rowGap * 8.0f + 44.0f * k;
     const float seen = openT * totalRowsH;
     if (openT <= 0.001f || seen <= 0.001f) return 27.0f * k + kSectionGap * k;
 
     {
         draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
                            ImVec2(gridTL.x + width + 12.0f * k, y + seen + 12.0f * k), true);
-        static const char* const coIds[8] = {
+        static const char* const coIds[9] = {
             "##co_hl_solid", "##co_hl_blur", "##co_hl_anim", "##co_hl_font",
             "##co_hl_fs", "##co_hl_hue", "##co_hl_sat", "##co_hl_text",
+            "##co_hl_lefttabs",
         };
-        float tops[8], ho[8], av[8];
-        for (int i = 0; i < 8; ++i) {
+        float tops[9], ho[9], av[9];
+        for (int i = 0; i < 9; ++i) {
             const float ry = y + static_cast<float>(i) * (rowH + rowGap);
             tops[i] = ry;
             const bool act = (i == 0 && theme::solidBackground) ||
                              (i == 1 && theme::blurEnabled) ||
-                             (i == 2 && st.shellAnim);
+                             (i == 2 && st.shellAnim) ||
+                             (i == 8 && st.leftTabs);
             ho[i] = rowChannels(coIds[i], act, gridTL.x, gridTL.x + width, ry, k,
                                 av[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 8,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 9,
                      true, true);
         draw->PopClipRect();
     }
@@ -3039,8 +3101,9 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const bool row6L = seen >= (rowH * 6.0f + rowGap * 5.0f) * 0.85f;
     const bool row7L = seen >= (rowH * 7.0f + rowGap * 6.0f) * 0.85f;
     const bool row8L = seen >= (rowH * 8.0f + rowGap * 7.0f) * 0.85f;
-    const bool row9L =
-        seen >= (rowH * 8.0f + rowGap * 7.0f + 34.0f * k) * 0.85f;
+    const bool row9L = seen >= (rowH * 9.0f + rowGap * 8.0f) * 0.85f;
+    const bool row10L =
+        seen >= (rowH * 9.0f + rowGap * 8.0f + 34.0f * k) * 0.85f;
 
     float yy = y;
 
@@ -3269,6 +3332,22 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     }
 
     {
+        const bool on = st.leftTabs;
+        const ImVec2 tPos(gridTL.x, yy + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Beta UI",
+                         on ? theme::rgbText(222, 228, 242) : capOff,
+                         on ? theme::rgbText(240, 245, 255) : capOff);
+        ImVec2 tog(gridTL.x + width - toggleW, yy + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##set_cos_left_tabs", tog, on, true, row9L)) {
+            st.leftTabs = !on;
+            Mod::get()->setSavedValue("gui_tabs_left", st.leftTabs);
+            skkbot2::Logger::get().info("skkBot2: beta ui -> {}",
+                                        st.leftTabs ? "on" : "off");
+        }
+        yy += rowH + rowGap;
+    }
+
+    {
         const float btnW = 108.0f * k, btnH = 30.0f * k, bGap = 10.0f * k;
         const float bx = gridTL.x + (width - (btnW * 2 + bGap)) * 0.5f;
         const float by = yy + 4.0f * k;
@@ -3276,7 +3355,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             const ImVec2 p(x, by);
             ImGui::SetCursorScreenPos(p);
             ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
-            const bool hov = row9L && ImGui::IsItemHovered();
+            const bool hov = row10L && ImGui::IsItemHovered();
             const float t = anim01(ImGui::GetID(id) ^ 0x4558, hov ? 1.0f : 0.0f, 14.0f);
             draw->AddRectFilled(p, add(p, ImVec2(btnW, btnH)),
                                 mixColor(theme::rgb(44, 50, 66), theme::rgb(62, 72, 94), t), 28.0f * k);
@@ -3286,7 +3365,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             draw->AddText(ImVec2(p.x + (btnW - tsz2.x) * 0.5f, p.y + (btnH - tsz2.y) * 0.5f),
                           theme::rgbText(215, 224, 240), label);
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            return row9L && ImGui::IsItemClicked(0);
+            return row10L && ImGui::IsItemClicked(0);
         };
         if (miniButton("##cos_exp", "Export", bx)) {
             pushToast(st, writeVisualJson(theme::solidBackground, theme::blurEnabled,
@@ -4415,7 +4494,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
         case Tab::Settings: drawPageHeading = false; break;
     }
 
-    const float y = min.y + kBodyPadTop * k;
+    const float bodyPadTop = (state().leftTabs) ? 17.0f : kBodyPadTop;
+    const float y = min.y + bodyPadTop * k;
     if (drawPageHeading && sectionHeading(draw, ImVec2(left, 0), width, y, head, *open,
                                           nullptr, k)) {
         *open = !*open;
@@ -5118,6 +5198,7 @@ void render(bool open) {
         view.shellAnimSec =
             std::clamp(Mod::get()->getSavedValue<float>("gui_shell_anim_sec", 0.05f),
                        0.05f, 0.60f);
+        view.leftTabs = Mod::get()->getSavedValue<bool>("gui_tabs_left", true);
         theme::solidBackground = true;
         theme::blurEnabled = true;
         bool loadedColor = false;
@@ -5157,9 +5238,19 @@ void render(bool open) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float baseW = std::clamp(display.x * 0.64f, 680.0f, 880.0f);
     const float baseH = std::clamp(display.y * 0.76f, 460.0f, 610.0f);
+    float leftTabsW = 0.0f;
+    if (view.leftTabs) {
+        ImFont* titleF = ImGui::GetFont();
+        const float titleSize = pxSize(ImGui::GetFontSize() * 1.55f);
+        const ImVec2 ws = titleF->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "skkBot");
+        const float supSize = pxSize(titleSize * 0.52f);
+        const ImVec2 sup = titleF->CalcTextSizeA(supSize, FLT_MAX, 0.0f, "2");
+        const float brandRight = 34.0f * k + 33.0f * k + ws.x + 1.0f * k + sup.x + 16.0f * k;
+        leftTabsW = brandRight;
+    }
     const float width = view.expanded
         ? std::max(240.0f, display.x - 48.0f)
-        : std::min(display.x - 48.0f, baseW * k);
+        : std::min(display.x - 48.0f, baseW * k + leftTabsW);
     const float height = view.expanded
         ? std::max(240.0f, display.y - 48.0f)
         : std::min(display.y - 48.0f, baseH * k);
@@ -5263,13 +5354,29 @@ void render(bool open) {
     const ImU32 headerDraw = g_cornerDiagMode == 3
                                  ? IM_COL32(255, 150, 0, 255)
                                  : headerTint;
-    draw->AddRectFilled(min, ImVec2(max.x, headerBot), headerDraw, 28.0f * k,
-                        ImDrawFlags_RoundCornersTop);
+    if (view.leftTabs) {
+        draw->AddRectFilled(min, ImVec2(min.x + leftTabsW, footerMin.y), headerDraw, 28.0f * k,
+                            ImDrawFlags_RoundCornersTopLeft | ImDrawFlags_RoundCornersTopRight);
+    } else {
+        draw->AddRectFilled(min, ImVec2(max.x, headerBot), headerDraw, 28.0f * k,
+                            ImDrawFlags_RoundCornersTop);
+    }
 
-    drawBrand(draw, add(min, ImVec2(34.0f * k, 0)), min.y + headerH * 0.5f, nullptr, k);
-    drawTopTabs(draw, min, width, headerH, k);
+    if (view.leftTabs) {
+        ImFont* titleF = ImGui::GetFont();
+        const float titleSize = pxSize(ImGui::GetFontSize() * 1.55f);
+        const ImVec2 ws = titleF->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "skkBot");
+        const float supSize = pxSize(titleSize * 0.52f);
+        const ImVec2 sup = titleF->CalcTextSizeA(supSize, FLT_MAX, 0.0f, "2");
+        const float brandW = 33.0f * k + ws.x + 1.0f * k + sup.x;
+        const float brandX = min.x + (leftTabsW - brandW) * 0.5f;
+        drawBrand(draw, ImVec2(brandX, min.y), min.y + headerH * 0.5f, nullptr, k);
+    } else {
+        drawBrand(draw, add(min, ImVec2(34.0f * k, 0)), min.y + headerH * 0.5f, nullptr, k);
+        drawTopTabs(draw, min, width, headerH, k);
+    }
 
-    {
+    if (!view.leftTabs) {
         const float btnSize = 22.0f * k;
         const ImVec2 cPos(min.x + width - 36.0f * k, min.y + headerH * 0.5f);
         ImGui::SetCursorScreenPos(ImVec2(cPos.x - btnSize * 0.5f, cPos.y - btnSize * 0.5f));
@@ -5287,11 +5394,25 @@ void render(bool open) {
         draw->AddLine(ImVec2(cPos.x + xr, cPos.y - xr), ImVec2(cPos.x - xr, cPos.y + xr), xCol, 1.8f);
     }
 
-    draw->AddLine(ImVec2(min.x, headerBot), ImVec2(max.x, headerBot), theme::Line, 1.0f);
+    if (view.leftTabs) {
+        draw->AddLine(ImVec2(min.x, headerBot), ImVec2(min.x + leftTabsW, headerBot), theme::Line, 1.0f);
+    } else {
+        draw->AddLine(ImVec2(min.x, headerBot), ImVec2(max.x, headerBot), theme::Line, 1.0f);
+    }
 
-    drawBody(draw, ImVec2(min.x, headerBot), ImVec2(max.x, footerMin.y), k);
+    if (view.leftTabs) {
+        drawLeftTabs(draw, ImVec2(min.x, headerBot), leftTabsW, footerMin.y - headerBot, k);
+    }
+    const float bodyTop = view.leftTabs ? min.y : headerBot;
+    drawBody(draw, ImVec2(min.x + leftTabsW, bodyTop), ImVec2(max.x, footerMin.y), k);
 
-    drawFooter(draw, footerMin, footerMax, footerH, k);
+    if (view.leftTabs) {
+        draw->AddRectFilled(ImVec2(min.x, footerMin.y), ImVec2(min.x + leftTabsW, max.y),
+                            headerDraw, 28.0f * k, ImDrawFlags_RoundCornersBottomLeft);
+        drawFooter(draw, footerMin, footerMax, footerH, k);
+    } else {
+        drawFooter(draw, footerMin, footerMax, footerH, k);
+    }
 
     if (view.tab == Tab::Record) drawSearchDropdown(draw, k);
 

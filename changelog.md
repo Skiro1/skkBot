@@ -1,3 +1,13 @@
+# v0.1.73 (2026-12-08)
+GUI Beta UI layout and foreign-macro import timing fix.
+
+## Improvements
+- **Beta UI (left-side tabs)**: added a Beta UI menu layout with left-side navigation tabs (Record/Assist/Render/Settings), enabled by default. Can be disabled in **Settings -> Cosmetics -> Beta UI**. Includes layout/spacing/alignment refinements for the sidebar and content area.
+
+## Fixes
+- **Foreign macro import timing**: importing a foreign macro into SKC now automatically switches timing mode to **Lock Delta** (and logs the switch).
+
+---
 # v0.1.72 (2026-12-07)
 Timing/RNG determinism parity for SKK/SKC, render throughput cleanup, and SKK ground-animation fix.
 
@@ -34,7 +44,7 @@ SKK playback m_position/post-collision repin and SKC reset timing-carry diagnost
 
 ## Fixes
 - **SKK playback (BUG-212, live retest pending)**: playback pins/restores now sync `PlayerObject::m_position` together with CCNode position (GD physics integrates `m_position`; CCNode-only pins could be overwritten on the next frame). Added post-`checkCollisions` repin in `MacroEngineBaseLayer` for SKK per-frame reconciliation targets (pos + `m_position` + vy/vyb/onGround), so collision resolution cannot silently undo a reconcile before the next tick. Extended `PIN-STAGE` diagnostics (frameIn/frameOut, updN, m_position in/out).
-- **SKC reset timing carry (BUG-213, live retest pending)**: `resetLevel/fullReset/resetLevelFromStart` now call `resetSimulationTimingState()` before/after base reset, so `g_extraDelta` planner carry does not leak across attempts. Added `skkbot2::getExtraDelta()` and extended SKC diagnostics: digest includes `x/y/vy/lt/prog/p2926r/p2926y/carry/dt`, portal-move includes `lt/step/carry`. This is a defensive fix + diagnostics; the 4BET6I f=1945 death case needs live record→play retest confirmation.
+- **SKC reset timing carry (BUG-213, live retest pending)**: `resetLevel/fullReset/resetLevelFromStart` now call `resetSimulationTimingState()` before/after base reset, so `g_extraDelta` planner carry does not leak across attempts. Added `skkbot2::getExtraDelta()` and extended SKC diagnostics: digest includes `x/y/vy/lt/prog/p2926r/p2926y/carry/dt`, portal-move includes `lt/step/carry`. This is a defensive fix + diagnostics; the 4BET6I f=1945 death case needs live recordв†’play retest confirmation.
 
 ---
  
@@ -142,7 +152,7 @@ Hotfix: practice checkpoint RNG restore for random-trigger levels (SKK/SKC).
 Record & Play accuracy update for SKK and SKC: checkpoint capture/restore seams, boundary-input deduplication, and full diagnostics.
 
 ## Improvements
-- **Improved SKK Record & Play (practice seams)**: checkpoint capture/restore now reconciles holds with exactly one boundary input — no duplicates, no losses; immediate presses apply physics on the same tick, active P2 reseals carry velocity/rotation/dash-ring state, and genuine releases pass through the restore window (verified live: 5/5 seam edges clean, 528/528 inputs dispatched, 0 drift, completion)
+- **Improved SKK Record & Play (practice seams)**: checkpoint capture/restore now reconciles holds with exactly one boundary input вЂ” no duplicates, no losses; immediate presses apply physics on the same tick, active P2 reseals carry velocity/rotation/dash-ring state, and genuine releases pass through the restore window (verified live: 5/5 seam edges clean, 528/528 inputs dispatched, 0 drift, completion)
 - **Improved SKC Record & Play**: input order/prefix stitching across practice checkpoints is preserved; every boundary action is recorded exactly once; provenance of late captures is now logged
 - **Improved SKK state tail**: boundary state is resealed after reconciliation, and the per-frame writer (P2/dash-ring) is shared with the ordinary path
 - **Full step trace for SKK/SKC**: the record sample is captured even when the step is not batched (batch 0), with a separate capture-phase tick so repeated substeps no longer overwrite the reference state
@@ -163,7 +173,7 @@ SKC seed & mid-level playback, hitbox/checkpoint fixes, live render monitor, Geo
 - **Live render monitor**: hear the render mix in real time through the normal audio device while the render runs (new Monitor toggle in the AUDIO section)
 
 ## Improvements
-- **Improved SKC compression**: further encoder tuning (v5, shake quantized to 31 bits) — a saved seed can make the file considerably larger, but click data stays minimal
+- **Improved SKC compression**: further encoder tuning (v5, shake quantized to 31 bits) вЂ” a saved seed can make the file considerably larger, but click data stays minimal
 - **Improved Play and Record for SKC and SKK**: checkpoint capture/restore reconciliation, hold-shadow sync, restore-window fixes
 - **Improved menu**: theme customization, custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG) and bug fixes
 - **Renderer**: bitrate raised to 300 Mbps, audio fade in/out, live render monitor, audio kick audit
@@ -202,7 +212,7 @@ Timing & accuracy update: Real Time mode, SKC precision overhaul, checkpoint fix
 - **Fixed SKC playback accuracy**: gravity portal flip determinism, dash-stop icon rotation, wall-clock jump timers no longer restored on checkpoints
 - **Fixed .echo import** (Echo Bot)
 - **Fixed .slc v3 import** (Silicate)
-- **Fixed music desync during render**: audio is now bound to the video timeline (measured drift ≤ 40 ms)
+- **Fixed music desync during render**: audio is now bound to the video timeline (measured drift в‰¤ 40 ms)
 
 ## Removed
 - **ToastyReplay `.ttr3` import support** (ToastyReplay Lite `.ttrl` is still supported)
@@ -215,7 +225,7 @@ Major feature update introducing the ultra-compressed SKC format, universal thir
 
 ## New
 - **Ultra-compressed SKC format (`.skc`)**:
-  - New inputs-only macro format using adaptive range coding (~1–2 bytes per input event) without storing heavy physics states.
+  - New inputs-only macro format using adaptive range coding (~1вЂ“2 bytes per input event) without storing heavy physics states.
   - Supports both recording and playback.
   - *Note: currently in active development / beta; platformer mode may experience desyncs on deaths/checkpoints; CBS and COS accuracy modes are not yet supported for SKC.*
 - **Universal Replay Import & Playback**:
@@ -272,7 +282,7 @@ Minor update bringing redesigned modern UI, engine stability fixes and expanded 
 - **Modern Beta UI enabled by default**: sleek Liquid Glass interface with full
   tab navigation (Record, Assist, Video, Settings), macro library search & management
 - **Solid background**: opaque panel mode for the beta UI (default on, configurable
-  under Settings → Cosmetics)
+  under Settings в†’ Cosmetics)
 - **Assist tab & cosmetics**: wave trail fix section reorganized as Cosmetic
 - **Expanded controls**: TPS limit extended up to 1,000,000; Speedhack lower limit
   extended down to 0.01x
@@ -290,15 +300,15 @@ Minor update bringing redesigned modern UI, engine stability fixes and expanded 
 ---
 
 # v0.1.0 (2026-09-17)
-Initial release of **skkBot2** — the input-first rewrite of skkBot (SKK3 `.skk` format,
+Initial release of **skkBot2** вЂ” the input-first rewrite of skkBot (SKK3 `.skk` format,
 native ImGui menu, bundled video renderer).
 
 ## New
 - **Input-first macro engine**: records real GD inputs and replays them through GD's
   native path with per-substep (sub-tick) input dispatch
 - **LockDelta**: physics-delta freeze (`warp*physicsDt` per substep) + step-grid
-  midhooks — playback verified at 1.00–1.13 plan/tick, resume window ≤17 plans
-- **Accuracy levels**: Vanilla / CBS (Click-Between-Steps) with COS helper — applied
+  midhooks вЂ” playback verified at 1.00вЂ“1.13 plan/tick, resume window в‰¤17 plans
+- **Accuracy levels**: Vanilla / CBS (Click-Between-Steps) with COS helper вЂ” applied
   through vanilla GD mechanics; external accuracy mods (SIP, Click-Between-Frames)
   are blocked via mod.json incompatibilities
 - **Triple RNG lock** (shake + teleport + per-object), velocity fix (always on),
@@ -313,12 +323,12 @@ native ImGui menu, bundled video renderer).
   loaded at runtime from the mod bundle, separate "Video Render" window with live
   preview, `.mp4` output
   - Black-screen fix: `dt=1/fps`, `m_started` gate in drawScene, binary TPS-bypass
-    patch disabled during recording; tested 1080p@60 (1.52×) and 8K@60 (0.44×)
+    patch disabled during recording; tested 1080p@60 (1.52Г—) and 8K@60 (0.44Г—)
   - **Level audio from block 0** (v59.7): FMOD kick cycle
     `startMusic + startMusic(0) + pauseAllAudio/resumeAllAudio` restarts the stopped
-    music channel — verified by two consecutive renders with near-identical audio
+    music channel вЂ” verified by two consecutive renders with near-identical audio
     (residual to AAC noise)
-- **GUI**: native ImGui menu — main (Record/Play/Status), Features, Bot Settings,
+- **GUI**: native ImGui menu вЂ” main (Record/Play/Status), Features, Bot Settings,
   Macro List; Render window; menu keybind; accuracy dropdown (Vanilla/CBS); input
   counter with `[chain]` truncation labels
 - **Logging**: None/Error/Warn/Info/All levels, console + file, split Record/Play logs
@@ -331,18 +341,18 @@ native ImGui menu, bundled video renderer).
 - Exhaustion freeze after playback pipeline shutdown (`6e9e4c8`)
 - Hold buttons not restored after checkpoint restore (`13191a1`)
 - T-pose / missing animation after checkpoint restore (`cc598bd`)
-- Duplicate SKK3 section on save (OOB write) — `seenKnown[9]`
+- Duplicate SKK3 section on save (OOB write) вЂ” `seenKnown[9]`
 - PerFrame V2/V3 read-order mismatch (P2 dying in void) (`e3656c1`)
 - Death loop at level restart (`e2d0322`)
-- Press-suppression leftover — only release-suppression kept (`a9cdaa5`)
+- Press-suppression leftover вЂ” only release-suppression kept (`a9cdaa5`)
 - Upside-down preview in the Render window (V-flip UVs in ImGui `AddImage`)
-- Level audio silence in renders — FMOD paused-channel restart (v59.7)
+- Level audio silence in renders вЂ” FMOD paused-channel restart (v59.7)
 
 ## Known issues
-- BUG-04: cosmetic spider visual gravity (`m_isUpsideDown`) — open, cosmetic
-- BUG-06: rare teleport/pop on orb arcs during playback — source identified, realign
+- BUG-04: cosmetic spider visual gravity (`m_isUpsideDown`) вЂ” open, cosmetic
+- BUG-06: rare teleport/pop on orb arcs during playback вЂ” source identified, realign
   from practice checkpoint still open
-- Backward stepping, multi-act recording, autoclicker, trajectory — on the road-map
+- Backward stepping, multi-act recording, autoclicker, trajectory вЂ” on the road-map
 
 ---
 
