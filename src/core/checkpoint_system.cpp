@@ -1252,7 +1252,7 @@ void ReplayEngine::runWithUnsavedMacroGuard(std::function<void()> continueAction
     popup->show();
 }
 
-class $modify(BrokenObjectHook, GJBaseGameLayer) {
+class $modify(SkkCheckpointBaseLayer, GJBaseGameLayer) {
     void destroyObject(GameObject* obj) {
         GJBaseGameLayer::destroyObject(obj);
 
@@ -1262,6 +1262,38 @@ class $modify(BrokenObjectHook, GJBaseGameLayer) {
 
         BrokenObjectTracker::get().registerBroken(obj);
     }
+
+    void checkpointActivated(CheckpointGameObject* object) {
+        GJBaseGameLayer::checkpointActivated(object);
+
+        auto* engine = ReplayEngine::get();
+        auto* layer = PlayLayer::get();
+        if (!layer || !engine || engine->engineMode != MODE_CAPTURE ||
+            !engine->skMode || !engine->activeSk || !layer->m_isPlatformer ||
+            engine->captureDeathPending ||
+            (layer->m_player1 && layer->m_player1->m_isDead) ||
+            (layer->m_player2 && layer->m_player2->m_isDead)) {
+            return;
+        }
+
+        const int tick = static_cast<int>(
+            layer->m_gameState.m_levelTime * engine->runtimeTickRate()) + 1;
+        skkbot2::log::info(
+            "CAPTURE checkpointActivated observed: tick={} object={} platformer=true",
+            tick, object ? object->m_objectID : -1);
+    }
+
+#ifdef GEODE_IS_MACOS
+    void update(float dt) {
+        GJBaseGameLayer::update(dt);
+        processNoclipAccuracyFrame(PlayLayer::get());
+    }
+#else
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        processNoclipAccuracyFrame(PlayLayer::get());
+    }
+#endif
 };
 
 class $modify(MacroPlayLayer, PlayLayer) {
@@ -1881,6 +1913,13 @@ class $modify(MacroPlayLayer, PlayLayer) {
             static_cast<double>(m_extraDelta), m_isPracticeMode,
             m_gameState.m_currentProgress, m_isPlatformer);
 
+        if ((engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE) &&
+            (!m_isPracticeMode || !m_checkpointArray || m_checkpointArray->count() == 0)) {
+            m_gameState.m_totalTime = 0.0;
+            if (m_player1) m_player1->m_totalTime = 0.0;
+            if (m_player2) m_player2->m_totalTime = 0.0;
+        }
+
         applyReplayResetState(m_isPracticeMode, m_gameState.m_currentProgress,
                               m_isPlatformer);
     }
@@ -1909,6 +1948,12 @@ class $modify(MacroPlayLayer, PlayLayer) {
         engine->resetRecordedHoldShadow();
         engine->captureDeathPending = false;
         engine->captureIgnored = false;
+
+        if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE) {
+            m_gameState.m_totalTime = 0.0;
+            if (m_player1) m_player1->m_totalTime = 0.0;
+            if (m_player2) m_player2->m_totalTime = 0.0;
+        }
 
         BrokenObjectTracker::get().clear();
 
@@ -2291,41 +2336,4 @@ class $modify(MacroPlayLayer, PlayLayer) {
 
         quitLevel();
     }
-};
-
-class $modify(SetupCheckpointCapture, GJBaseGameLayer) {
-    void checkpointActivated(CheckpointGameObject* object) {
-        GJBaseGameLayer::checkpointActivated(object);
-
-        auto* engine = ReplayEngine::get();
-        auto* layer = PlayLayer::get();
-        if (!layer || !engine || engine->engineMode != MODE_CAPTURE ||
-            !engine->skMode || !engine->activeSk || !layer->m_isPlatformer ||
-            engine->captureDeathPending ||
-            (layer->m_player1 && layer->m_player1->m_isDead) ||
-            (layer->m_player2 && layer->m_player2->m_isDead)) {
-            return;
-        }
-
-        const int tick = static_cast<int>(
-            layer->m_gameState.m_levelTime * engine->runtimeTickRate()) + 1;
-        skkbot2::log::info(
-            "CAPTURE checkpointActivated observed: tick={} object={} platformer=true",
-            tick, object ? object->m_objectID : -1);
-    }
-};
-
-
-class $modify(NoclipBaseLayer, GJBaseGameLayer) {
-#ifdef GEODE_IS_MACOS
-    void update(float dt) {
-        GJBaseGameLayer::update(dt);
-        processNoclipAccuracyFrame(PlayLayer::get());
-    }
-#else
-    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-        processNoclipAccuracyFrame(PlayLayer::get());
-    }
-#endif
 };

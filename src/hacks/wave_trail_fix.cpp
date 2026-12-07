@@ -293,7 +293,44 @@ static std::vector<Part> buildConfiguration() {
 
 }
 
+static std::vector<geode::Hook*> s_wtDrawHooks;
+static std::vector<geode::Hook*> s_wtDragHooks;
+static int s_wtDrawState = -1;
+static int s_wtDragState = -1;
+
+static void syncWtHookGroup(std::vector<geode::Hook*> const& hooks, int& state, bool enable) {
+    if (state == static_cast<int>(enable)) return;
+    state = static_cast<int>(enable);
+    for (auto* h : hooks) {
+        if (!h) continue;
+        if (enable && !h->isEnabled()) (void)h->enable();
+        else if (!enable && h->isEnabled()) (void)h->disable();
+    }
+}
+
+static void registerWtHooks(auto& self, std::vector<geode::Hook*>& out,
+                            std::initializer_list<std::string_view> keepEnabled = {}) {
+    for (auto& [name, h] : self.m_hooks) {
+        if (!h) continue;
+        bool keep = false;
+        for (auto k : keepEnabled) {
+            if (name == k) { keep = true; break; }
+        }
+        if (keep) continue;
+        h->setAutoEnable(false);
+        out.push_back(h.get());
+    }
+}
+
+static void syncWtHooks() {
+    syncWtHookGroup(s_wtDrawHooks, s_wtDrawState, skk::wavetrail::drawEnabled());
+    syncWtHookGroup(s_wtDragHooks, s_wtDragState, skk::wavetrail::dragEnabled());
+}
+
 class $modify(WTSHardStreak, HardStreak) {
+    static void onModify(auto& self) {
+        registerWtHooks(self, s_wtDrawHooks);
+    }
     struct Fields {
         std::vector<skk::wavetrail::Part> configuration;
         std::vector<CCPoint> trailPath;
@@ -457,6 +494,10 @@ class $modify(WTSHardStreak, HardStreak) {
 };
 
 class $modify(WTSPlayerObject, PlayerObject) {
+    static void onModify(auto& self) {
+        registerWtHooks(self, s_wtDragHooks);
+    }
+
     struct Fields {
         bool gotHereFromUpdate = false;
         bool forceAdd = true;
@@ -481,22 +522,10 @@ class $modify(WTSPlayerObject, PlayerObject) {
         PlayerObject::resetObject();
     }
 
-    void resetStreak() {
-        PlayerObject::resetStreak();
-    }
-
     bool preSlopeCollision(float p0, GameObject* p1) {
         const bool value = PlayerObject::preSlopeCollision(p0, p1);
         if (!value) m_fields->collidedSlope = p1;
         return value;
-    }
-
-    void updateJump(float dt) {
-        PlayerObject::updateJump(dt);
-    }
-
-    void setYVelocity(double velocity, int type) {
-        PlayerObject::setYVelocity(velocity, type);
     }
 
 void update(float deltaFactor) {
@@ -601,21 +630,22 @@ void update(float deltaFactor) {
         const float currentLen = currentDelta.getLength();
         const float previousLen = previousDelta.getLength();
         if (currentLen <= 0.0001f || previousLen <= 0.0001f) {
-            ++skk::wavetrail::g_wt.skipZero;
-            skkbot2::log::warn("[WT] zero-delta: cL={:.6f} pL={:.6f} pos=({:.2f},{:.2f})", currentLen, previousLen,
-                currentPosition.x, currentPosition.y);
-            skkbot2::log::warn("[WT] zero-delta: prev=({:.2f},{:.2f}) next=({:.2f},{:.2f})",
-                previousPosition.x, previousPosition.y, nextPosition.x, nextPosition.y);
-            skkbot2::Logger::get().flush();
+            auto n = ++skk::wavetrail::g_wt.skipZero;
+            if (n <= 3 || (n % 64) == 0) {
+                skkbot2::log::warn("[WT] zero-delta#{}: cL={:.6f} pL={:.6f} pos=({:.2f},{:.2f}) prev=({:.2f},{:.2f}) next=({:.2f},{:.2f})",
+                    n, currentLen, previousLen, currentPosition.x, currentPosition.y,
+                    previousPosition.x, previousPosition.y, nextPosition.x, nextPosition.y);
+            }
             m_fields->previousPos = currentPosition;
             return;
         }
         if (currentLen > 150.0f || previousLen > 150.0f) {
-            ++skk::wavetrail::g_wt.skipJump;
-            skkbot2::log::warn("[WT] jump-guard: cL={:.1f} pL={:.1f} pos=({:.2f},{:.2f}) prev=({:.2f},{:.2f})",
-                currentLen, previousLen, currentPosition.x, currentPosition.y,
-                previousPosition.x, previousPosition.y);
-            skkbot2::Logger::get().flush();
+            auto n = ++skk::wavetrail::g_wt.skipJump;
+            if (n <= 3 || (n % 64) == 0) {
+                skkbot2::log::warn("[WT] jump-guard#{}: cL={:.1f} pL={:.1f} pos=({:.2f},{:.2f}) prev=({:.2f},{:.2f})",
+                    n, currentLen, previousLen, currentPosition.x, currentPosition.y,
+                    previousPosition.x, previousPosition.y);
+            }
             m_fields->previousPos = currentPosition;
             return;
         }
@@ -799,14 +829,20 @@ void update(float deltaFactor) {
 };
 
 class $modify(WTSPlayLayer, PlayLayer) {
+    static void onModify(auto& self) {
+        registerWtHooks(self, s_wtDragHooks, {"PlayLayer::init", "PlayLayer::resetLevel"});
+    }
+
     bool init(GJGameLevel* level, bool useEditorLayer) {
+        syncWtHooks();
         const bool ok = PlayLayer::init(level, useEditorLayer);
         if (ok) skk::wavetrail::wtLogSession();
         return ok;
     }
 
-    void checkForEnd() {
-        PlayLayer::checkForEnd();
+    void resetLevel() {
+        syncWtHooks();
+        PlayLayer::resetLevel();
     }
 
     void playEndAnimationToPos(CCPoint pos) {
@@ -823,8 +859,8 @@ class $modify(WTSPlayLayer, PlayLayer) {
 };
 
 class $modify(WTSBaseGameLayer, GJBaseGameLayer) {
-    void gameEventTriggered(GJGameEvent event, int material, int playerID) {
-        GJBaseGameLayer::gameEventTriggered(event, material, playerID);
+    static void onModify(auto& self) {
+        registerWtHooks(self, s_wtDragHooks);
     }
 
     void teleportPlayer(TeleportPortalObject* portal, PlayerObject* player) {

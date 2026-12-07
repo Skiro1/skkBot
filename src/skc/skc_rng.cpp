@@ -26,6 +26,7 @@ constexpr uint32_t kTailVersionV2 = 2u;
 constexpr uint32_t kTailVersionV3 = 3u;
 constexpr uint32_t kTailVersionV4 = 4u;
 constexpr uint32_t kTailVersionV5 = 5u;
+constexpr uint32_t kTailVersionV6 = 6u;
 constexpr uint64_t kShakeMask = 0x7FFFFFFFULL;
 inline uint64_t shakeCanon(uint64_t v) { return v & kShakeMask; }
 inline uint64_t shakeAdv31(uint64_t s) {
@@ -415,6 +416,15 @@ inline bool areStatesOnSameLcgOrbit(uint64_t a, uint64_t b, uint32_t maxSteps = 
 }
 
 
+void appendSingleSeedTail(std::vector<uint8_t>& bytes, uint64_t seed) {
+    for (const uint8_t b : kTailMagic)
+        bytes.push_back(b);
+    putU32(bytes, 0u);
+    putU32(bytes, kTailVersionV6);
+    putU32(bytes, 1u);
+    putU64(bytes, seed);
+}
+
 void appendRngJournal(std::vector<uint8_t>& bytes,
                       const std::vector<RngJournalEntry>& journal) {
     if (journal.empty())
@@ -437,7 +447,8 @@ void appendRngJournal(std::vector<uint8_t>& bytes,
 }
 
 bool parseRngJournal(const uint8_t* data, size_t size,
-                     std::vector<RngJournalEntry>& out) {
+                     std::vector<RngJournalEntry>& out,
+                     uint64_t* outSeed) {
     if (size < kTailFixed || std::memcmp(data, kTailMagic, sizeof(kTailMagic)) != 0)
         return false;
     const uint32_t reserved = getU32(data + sizeof(kTailMagic));
@@ -445,9 +456,9 @@ bool parseRngJournal(const uint8_t* data, size_t size,
     const uint32_t count = getU32(data + sizeof(kTailMagic) + 8);
     if (version != kTailVersionV1 && version != kTailVersionV2 &&
         version != kTailVersionV3 && version != kTailVersionV4 &&
-        version != kTailVersionV5) {
+        version != kTailVersionV5 && version != kTailVersionV6) {
         skkbot2::log::warn(
-            "[SKC] rng journal tail has version {} (expected 1..5) - "
+            "[SKC] rng journal tail has version {} (expected 1..6) - "
             "journal dropped, inputs are still loaded",
             version);
         return false;
@@ -458,6 +469,23 @@ bool parseRngJournal(const uint8_t* data, size_t size,
             "journal dropped, inputs are still loaded",
             reserved);
         return false;
+    }
+    if (version == kTailVersionV6) {
+        if (size != kTailFixed + 8u) {
+            skkbot2::log::warn(
+                "[SKC] single-seed tail size {} does not match expected {} - "
+                "seed dropped, inputs are still loaded",
+                size, kTailFixed + 8u);
+            return false;
+        }
+        out.clear();
+        if (outSeed) {
+            *outSeed = getU64(data + kTailFixed);
+        }
+        return true;
+    }
+    if (outSeed) {
+        *outSeed = kSkcLayerSeed;
     }
     if (version == kTailVersionV1 &&
         static_cast<uint64_t>(count) * kEntryBytes + kTailFixed != size) {
@@ -523,14 +551,15 @@ bool parseRngJournal(const uint8_t* data, size_t size,
 
 bool locateAndParseRngJournal(const uint8_t* data, size_t size,
                               std::vector<RngJournalEntry>& out,
-                              size_t back) {
+                              size_t back,
+                              uint64_t* outSeed) {
     size_t offset = 0;
-    if (parseRngJournal(data, size, out)) {
+    if (parseRngJournal(data, size, out, outSeed)) {
         skkbot2::log::info(
-            "[SKC] rng journal tail loaded at window+{} ({}) - "
-            "{} anchor(s)", offset,
+            "[SKC] rng tail loaded at window+{} ({}) - "
+            "{} anchor(s), seed={}", offset,
             offset == back ? "exact tail head" : "read-ahead reserve",
-            out.size());
+            out.size(), outSeed ? *outSeed : kSkcLayerSeed);
         return true;
     }
     bool found = false;
@@ -546,7 +575,7 @@ bool locateAndParseRngJournal(const uint8_t* data, size_t size,
             "file carries none (legacy/import/payload-only)", size);
         return false;
     }
-    if (!parseRngJournal(data + offset, size - offset, out)) {
+    if (!parseRngJournal(data + offset, size - offset, out, outSeed)) {
         skkbot2::log::warn(
             "[SKC] rng journal tail SKCRNG found at window+{} but the tail "
             "does not match the canonical layout ({} byte(s) left)",
@@ -554,9 +583,9 @@ bool locateAndParseRngJournal(const uint8_t* data, size_t size,
         return false;
     }
     skkbot2::log::info(
-        "[SKC] rng journal tail loaded after edge rescan (window+{}, "
-        "declared boundary had {}-byte read-ahead slack) - {} anchor(s)",
-        offset, back, out.size());
+        "[SKC] rng tail loaded after edge rescan (window+{}, "
+        "declared boundary had {}-byte read-ahead slack) - {} anchor(s), seed={}",
+        offset, back, out.size(), outSeed ? *outSeed : kSkcLayerSeed);
     return true;
 }
 
@@ -568,8 +597,15 @@ void forceLayerSeeds() {
     if (!playLayer)
         return;
 
-    playLayer->m_randomSeed = kSkcLayerSeed;
-    playLayer->m_replayRandSeed = kSkcLayerSeed;
+    const uint64_t seed =
+        bot.getMacro().rngSeed != 0 ? bot.getMacro().rngSeed : kSkcLayerSeed;
+    playLayer->m_randomSeed = seed;
+    playLayer->m_replayRandSeed = seed;
+    uint64_t varianceState = seed;
+    for (float& v : playLayer->m_varianceValues) {
+        v = static_cast<float>(static_cast<double>(varianceState & 0xFFFFULL) / 32768.0 - 1.0);
+        varianceState = 214013ULL * varianceState + 2531011ULL;
+    }
 }
 
 
@@ -577,6 +613,8 @@ bool g_anchorPending = false;
 bool g_attemptAnchorLogged = false;
 
 void journalRecordTick(bool typedInput) {
+    (void)typedInput;
+    return;
     auto& bot = Bot::get();
     if (!bot.isRecording())
         return;

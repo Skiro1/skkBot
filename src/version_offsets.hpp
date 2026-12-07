@@ -161,6 +161,7 @@ inline constexpr Site kRngTeleportGlobal{
 
 inline constexpr uintptr_t kFieldPauseFlagOffset = 13144;
 inline constexpr uintptr_t kFieldResumeGraceCtrOffset = 13220;
+inline constexpr uintptr_t kFieldUiLayerGameLayerOffset = 0x100;
 
 inline constexpr Site kFieldPauseFlag{
     "field.gjbasegamelayer.pause_flag",
@@ -207,6 +208,18 @@ inline constexpr Site kCocosDispatchToTopDelegate{
     "cocos",
 };
 
+inline constexpr Site kCollisionBoundsCheckSite{
+    "phys.collision_bounds_check",
+    0x31be87,
+    "48 8D 4C 24 40 FF 15 ?? ?? ?? ?? 0F 2F C7 0F 87 ?? ?? ?? ?? "
+    "48 8D 4C 24 40 FF 15 ?? ?? ?? ?? 44 0F 2F C0 0F 87 ?? ?? ?? ?? "
+    "48 8D 4C 24 40 FF 15 ?? ?? ?? ?? 41 0F 2F C1 0F 87 ?? ?? ?? ?? "
+    "48 8D 4C 24 40 FF 15 ?? ?? ?? ?? 44 0F 2F D0 0F 87 ?? ?? ?? ??",
+    "GJBaseGameLayer::collisionCheckObjects — инлайн AABB-геттеров CCRect",
+    "IDA 2.2091 (sub_14031BCE0 @ 0x14031be87, target ja 0x14031cdaa)",
+    "gd",
+};
+
 inline constexpr const Site* kSites[] = {
     &kTpsExpectedTicks,
     &kStepGridStepCount,
@@ -225,6 +238,7 @@ inline constexpr const Site* kSites[] = {
     &kUiLayerKeyDown,
     &kUiLayerHandleAction,
     &kCocosDispatchToTopDelegate,
+    &kCollisionBoundsCheckSite,
 };
 
 

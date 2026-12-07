@@ -662,10 +662,11 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             float const dx = p->getPositionX() - x;
             float const dy = p->getPositionY() - y;
             float const d2 = dx * dx + dy * dy;
-            if (d2 > 0.25f) {
-                skkbot2::log::info("postCollision repin {}: tick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
-                    who, effectiveTick, p->getPositionX(), p->getPositionY(), x, y, std::sqrt(d2));
+            if (d2 <= 0.25f) {
+                return;
             }
+            skkbot2::log::info("postCollision repin {}: tick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
+                who, effectiveTick, p->getPositionX(), p->getPositionY(), x, y, std::sqrt(d2));
             pinPlayerPosition(p, { x, y });
             p->m_yVelocity = vy;
             p->m_yVelocityBeforeSlope = vyb;
@@ -1117,7 +1118,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             }
         }
 
-        tGdStart = std::chrono::steady_clock::now();
+        if (engine->engineMode == MODE_EXECUTE && newTick) {
+            tGdStart = std::chrono::steady_clock::now();
+        }
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 
         if (g_pinStage.tick >= 0 && engine->engineMode == MODE_EXECUTE && m_player1) {
@@ -3281,14 +3284,16 @@ namespace {
         }
         if (action >= 10001 && action <= 10030) {
             auto* p = reinterpret_cast<uint8_t*>(self);
-            uintptr_t layerPtr = *reinterpret_cast<uintptr_t*>(p + 0x100);
+            uintptr_t layerPtr = *reinterpret_cast<uintptr_t*>(
+                p + skk::offsets::kFieldUiLayerGameLayerOffset);
             if (layerPtr == 0) {
                 static int layerWarn = 0;
                 if (layerWarn < 5) {
                     layerWarn++;
                     skkbot2::log::warn(
-                        "[INPUT-WALL] handleAction SKIP: [this+0x100]=0, "
+                        "[INPUT-WALL] handleAction SKIP: [this+0x{:X}]=0, "
                         "action={} this={:#x}",
+                        skk::offsets::kFieldUiLayerGameLayerOffset,
                         action, reinterpret_cast<uintptr_t>(self));
                 }
                 return false;

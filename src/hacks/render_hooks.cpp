@@ -12,7 +12,6 @@
 #include <Geode/loader/Tulip.hpp>
 #include <Geode/utils/addresser.hpp>
 #include <Geode/modify/CCDirector.hpp>
-#include <Geode/modify/CCDisplayLinkDirector.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -171,30 +170,6 @@ void FMODSystemUpdateHook(FMOD::System* self) {
 }
 }
 
-class $modify(CCDisplayLinkDirector) {
-    static inline bool s_mainLoopInstalledLogged = false;
-    static inline bool s_fastMainLoopLogged = false;
-
-    $override
-    void mainLoop() {
-        if (!s_mainLoopInstalledLogged) {
-            s_mainLoopInstalledLogged = true;
-            skkbot2::log::info("[RENDER] mainLoop hook installed");
-        }
-        auto& renderer = skkbot2::render::Renderer::get();
-        if (!renderer.isRecording() || !renderer.isFastRender()) {
-            s_fastMainLoopLogged = false;
-            CCDisplayLinkDirector::mainLoop();
-            return;
-        }
-        if (!s_fastMainLoopLogged) {
-            s_fastMainLoopLogged = true;
-            skkbot2::log::info("[RENDER] fast mainLoop enabled (experimental)");
-        }
-        CCDisplayLinkDirector::mainLoop();
-    }
-};
-
 class $modify(CCDirector) {
     $override
     void drawScene() {
@@ -230,13 +205,36 @@ class $modify(CCDirector) {
         }
         renderer.acquireView();
         const double frameT0 = skkbot2::render::Renderer::nowWall();
-        renderer.drive(pl, [this](float physicsDt) {
+        auto stepFn = [this](float physicsDt) {
             this->m_pScheduler->update(physicsDt);
-        });
+        };
         if (renderer.isFastRender()) {
             static double s_lastFastPresent = 0.0;
+            double lastPoll = frameT0;
+            if (s_lastFastPresent <= 0.0) {
+                s_lastFastPresent = frameT0;
+            }
+            while (renderer.isRecording() && !pl->m_isPaused && pl->m_started) {
+                CCPoolManager::sharedPoolManager()->push();
+                renderer.drive(pl, stepFn);
+                CCPoolManager::sharedPoolManager()->pop();
+                if (!renderer.isRecording() || pl->m_isPaused) {
+                    break;
+                }
+                const double now = skkbot2::render::Renderer::nowWall();
+                if ((now - s_lastFastPresent) >= 0.5) {
+                    break;
+                }
+                if (renderer.ringFull()) {
+                    break;
+                }
+                if ((now - lastPoll) >= 0.016) {
+                    this->m_pobOpenGLView->pollEvents();
+                    lastPoll = now;
+                }
+            }
             const double now = skkbot2::render::Renderer::nowWall();
-            if (s_lastFastPresent <= 0.0 || (now - s_lastFastPresent) >= 0.5) {
+            if ((now - s_lastFastPresent) >= 0.5 || !renderer.isRecording() || pl->m_isPaused) {
                 renderer.drawPreview();
                 const double viewT0 = skkbot2::render::Renderer::nowWall();
                 renderer.useWindowViewForUi();
@@ -253,6 +251,7 @@ class $modify(CCDirector) {
                 renderer.noteStage(0.0, skkbot2::render::Renderer::Stage::Swap);
             }
         } else {
+            renderer.drive(pl, stepFn);
             renderer.drawPreview();
             const double viewT0 = skkbot2::render::Renderer::nowWall();
             renderer.useWindowViewForUi();

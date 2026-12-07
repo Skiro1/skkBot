@@ -110,7 +110,7 @@ class $modify(SkkRingEffectOpt, RingObject) {
     }
 };
 
-class $modify(SkkRingJumpProbe, PlayerObject) {
+class $modify(SkkPlayerOpt, PlayerObject) {
     void ringJump(RingObject* object, bool skipCheck) {
         skkbot2::hot::Timed t(skkbot2::hot::RingJump);
         if (skkbot2::phys::ringJumpEnabled() && skkbot2::phys::tryRingJump(this, object, skipCheck)) {
@@ -133,73 +133,6 @@ class $modify(SkkRingJumpProbe, PlayerObject) {
             PlayerObject::ringJump(object, skipCheck);
         }
     }
-};
-
-class $modify(SkkGameEventProbe, GJBaseGameLayer) {
-    void gameEventTriggered(GJGameEvent event, int material, int playerID) {
-        skkbot2::hot::Timed t(skkbot2::hot::GjGameEvent);
-        GJBaseGameLayer::gameEventTriggered(event, material, playerID);
-    }
-};
-
-class $modify(SkkRingFxOpt, EffectGameObject) {
-    void playTriggerEffect() {
-        skkbot2::hot::Timed t(skkbot2::hot::RingTriggerFx);
-        if (visualThrottledThisFrame<1>(this)) return;
-        EffectGameObject::playTriggerEffect();
-    }
-};
-
-class $modify(SkkRingStateProbe, EnhancedGameObject) {
-    void activatedByPlayer(PlayerObject* player) {
-        skkbot2::hot::Timed t(skkbot2::hot::RingActByPlayer);
-        EnhancedGameObject::activatedByPlayer(player);
-    }
-
-    void powerOffObject() {
-        skkbot2::hot::Timed t(skkbot2::hot::RingPowerOff);
-        EnhancedGameObject::powerOffObject();
-    }
-};
-
-
-class $modify(SkkStreakProbe, PlayerObject) {
-    void placeStreakPoint(cocos2d::CCPoint pos) {
-        skkbot2::hot::Timed t(skkbot2::hot::PlaceStreakPoint);
-        PlayerObject::placeStreakPoint(pos);
-    }
-};
-
-class $modify(SkkHardStreakOpt, HardStreak) {
-    void addPoint(cocos2d::CCPoint point) {
-        skkbot2::hot::Timed t(skkbot2::hot::StreakAddPoint);
-        auto* points = m_pointArray;
-        auto* last = points && points->count() > 0
-            ? static_cast<PointNode*>(points->lastObject())
-            : nullptr;
-        if (last && last->m_point.getDistanceSq(point) < 1e-6f) return;
-        HardStreak::addPoint(point);
-    }
-
-    void stopStroke() {
-        HardStreak::stopStroke();
-    }
-
-    void draw() {
-        skkbot2::hot::Timed t(skkbot2::hot::StreakDraw);
-        HardStreak::draw();
-    }
-};
-
-
-class $modify(SkkPlayerSubProbe, PlayerObject) {
-    void createFadeOutDartStreak() {
-        PlayerObject::createFadeOutDartStreak();
-    }
-
-    void fadeOutStreak2(float duration) {
-        PlayerObject::fadeOutStreak2(duration);
-    }
 
     void activateStreak() {
         skkbot2::hot::Timed t(skkbot2::hot::ActivateStreak);
@@ -207,21 +140,8 @@ class $modify(SkkPlayerSubProbe, PlayerObject) {
         PlayerObject::activateStreak();
     }
 
-    void setYVelocity(double velocity, int type) {
-        skkbot2::hot::Timed t(skkbot2::hot::SetYVel);
-        PlayerObject::setYVelocity(velocity, type);
-    }
-
-    void runBallRotation2() {
-        skkbot2::hot::Timed t(skkbot2::hot::RunBallRot2);
-        PlayerObject::runBallRotation2();
-    }
-};
-
-class $modify(SkkPlayerEffectOpt, PlayerObject) {
     void spawnCircle() {
-        const bool throttled = visualThrottledThisFrame<3>(this);
-        if (throttled) return;
+        if (visualThrottledThisFrame<3>(this)) return;
         PlayerObject::spawnCircle();
     }
 
@@ -241,17 +161,23 @@ class $modify(SkkPlayerEffectOpt, PlayerObject) {
     }
 };
 
-
-class $modify(SkkParticleProbe, cocos2d::CCParticleSystem) {
-    void update(float dt) {
-        skkbot2::hot::Timed t(skkbot2::hot::ParticleSysUpdate);
-        CCParticleSystem::update(dt);
+class $modify(SkkRingFxOpt, EffectGameObject) {
+    void playTriggerEffect() {
+        skkbot2::hot::Timed t(skkbot2::hot::RingTriggerFx);
+        if (visualThrottledThisFrame<1>(this)) return;
+        EffectGameObject::playTriggerEffect();
     }
 };
 
-class $modify(SkkParticleQuadProbe, cocos2d::CCParticleSystemQuad) {
-    void draw() {
-        skkbot2::hot::Timed t(skkbot2::hot::ParticleQuadDraw);
-        CCParticleSystemQuad::draw();
+
+class $modify(SkkHardStreakOpt, HardStreak) {
+    void addPoint(cocos2d::CCPoint point) {
+        skkbot2::hot::Timed t(skkbot2::hot::StreakAddPoint);
+        auto* points = m_pointArray;
+        auto* last = points && points->count() > 0
+            ? static_cast<PointNode*>(points->lastObject())
+            : nullptr;
+        if (last && last->m_point.getDistanceSq(point) < 1e-6f) return;
+        HardStreak::addPoint(point);
     }
 };

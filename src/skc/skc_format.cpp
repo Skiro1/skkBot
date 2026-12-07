@@ -952,7 +952,9 @@ std::vector<uint8_t> encode(const Macro& macro) {
                                  : geode::Mod::get()->getSavedValue<bool>(
                                        "gui_record_seed", true);
     if (seedInFile) {
-        appendRngJournal(out, macro.rngJournal);
+        const uint64_t seedToWrite =
+            macro.rngSeed != 0 ? macro.rngSeed : skk::skc::kSkcLayerSeed;
+        skk::skc::appendSingleSeedTail(out, seedToWrite);
     }
     return out;
 }
@@ -1001,13 +1003,15 @@ std::optional<Macro> decodeNative(const uint8_t* data, size_t size,
     if (!decodeClicks(data + payloadOffset, payloadSize, clicks, cand,
                       &streamBytes))
         return std::nullopt;
+    bool hasSeedTail = false;
     if (streamBytes < payloadSize) {
         const size_t boundary = payloadOffset + streamBytes;
         const size_t back = std::min<size_t>(streamBytes, 8u);
-        (void)skk::skc::locateAndParseRngJournal(data + boundary - back,
-                                                 size - boundary + back,
-                                                 macro.rngJournal);
+        hasSeedTail = skk::skc::locateAndParseRngJournal(
+            data + boundary - back, size - boundary + back, macro.rngJournal,
+            back, &macro.rngSeed);
     }
+    macro.wireSeedStamp = hasSeedTail ? 1 : -1;
 
     macro.actions = clicksToActions(clicks, header.subtickEncoded);
     macro.sortActions();
@@ -1156,6 +1160,21 @@ bool selfTest() {
         normalizeActionStream(foreign, report);
         if (report.rebuiltTaps != 1 || foreign.size() != 4) {
             skkbot2::log::error("[SKC] self-test BUG-138: foreign tap repair changed");
+            return false;
+        }
+    }
+
+    for (const uint64_t testSeed : {1ULL, 0x123456789ABCDEF0ULL}) {
+        Macro seeded;
+        seeded.wireSeedStamp = 1;
+        seeded.rngSeed = testSeed;
+        seeded.actions = {{10, 1, true, false}, {20, 1, false, false}};
+        const auto bytes = encode(seeded);
+        const auto back = decode(bytes.data(), bytes.size());
+        if (!back || back->actions != seeded.actions ||
+            back->rngSeed != testSeed || !back->rngJournal.empty()) {
+            skkbot2::log::error("[SKC] self-test: single-seed round-trip failed (seed={})",
+                                testSeed);
             return false;
         }
     }
@@ -1594,6 +1613,7 @@ bool decodeWith(const uint8_t* data, size_t size, const Variant& variant,
                 std::vector<Action>& outActions) {
     std::vector<Click> clicks;
     if (!decodeClicks(data, size, clicks, variant)) return false;
+
     Macro macro;
     macro.actions = clicksToActions(clicks);
     macro.sortActions();

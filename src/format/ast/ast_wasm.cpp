@@ -220,6 +220,11 @@ bool convert(std::span<const uint8_t> data, Output& out, std::string& outReason)
     wasm_runtime_call_wasm_a(g_env, lookup("converter_get_fps"), 1, &tps, 1, &converter);
 
     if (!failed && counted) {
+        if (count.of.i32 < 0 || count.of.i32 > 10'000'000) {
+            outReason = "некорректное число действий из конвертера: " +
+                        std::to_string(count.of.i32);
+            return false;
+        }
         out.tps = static_cast<double>(tps.of.f32);
         out.clicks.clear();
         out.clicks.reserve(static_cast<size_t>(count.of.i32));

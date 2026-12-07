@@ -178,6 +178,7 @@ struct Macro {
     bool realTimeMode = false;
     bool physics21 = false;
     std::vector<Action> actions;
+    uint64_t rngSeed = skk::skc::kSkcLayerSeed;
     std::vector<RngJournalEntry> rngJournal;
     int wireSeedStamp = 0;
 

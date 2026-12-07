@@ -345,21 +345,45 @@ void updateHitboxes(GJBaseGameLayer* gl, CCDrawNode* node) {
     redraw(gl, node);
 }
 
+static geode::Hook* s_hitboxPostUpdateHook = nullptr;
+static int s_hitboxPostUpdateState = -1;
+
+static void syncHitboxPostUpdate(bool active) {
+    if (!s_hitboxPostUpdateHook || s_hitboxPostUpdateState == static_cast<int>(active)) return;
+    s_hitboxPostUpdateState = static_cast<int>(active);
+    if (active && !s_hitboxPostUpdateHook->isEnabled()) {
+        (void)s_hitboxPostUpdateHook->enable();
+    } else if (!active && s_hitboxPostUpdateHook->isEnabled()) {
+        (void)s_hitboxPostUpdateHook->disable();
+    }
+}
+
 class $modify(HitboxPlayLayer, PlayLayer) {
     struct Fields {
         Ref<CCDrawNode> node = nullptr;
     };
 
+    static void onModify(auto& self) {
+        if (auto res = self.getHook("PlayLayer::postUpdate")) {
+            s_hitboxPostUpdateHook = res.unwrap();
+            s_hitboxPostUpdateHook->setAutoEnable(false);
+        }
+    }
+
     void createObjectsFromSetupFinished() {
         PlayLayer::createObjectsFromSetupFinished();
         auto* n = getOrCreateNode(this, m_fields->node, "skk-hitboxes"_spr);
         updateHitboxes(this, n);
+        auto* engine = ReplayEngine::get();
+        syncHitboxPostUpdate(engine && engine->showHitboxes);
     }
 
     void resetLevel() {
         PlayLayer::resetLevel();
         auto* n = getOrCreateNode(this, m_fields->node, "skk-hitboxes"_spr);
         updateHitboxes(this, n);
+        auto* engine = ReplayEngine::get();
+        syncHitboxPostUpdate(engine && engine->showHitboxes);
     }
 
     void postUpdate(float dt) {
@@ -370,6 +394,10 @@ class $modify(HitboxPlayLayer, PlayLayer) {
 
     void updateVisibility(float dt) {
         PlayLayer::updateVisibility(dt);
+        auto* engine = ReplayEngine::get();
+        const bool active = engine && engine->showHitboxes;
+        syncHitboxPostUpdate(active);
+        if (!active && !m_fields->node) return;
         auto* n = getOrCreateNode(this, m_fields->node, "skk-hitboxes"_spr);
         updateHitboxes(this, n);
     }

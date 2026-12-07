@@ -1,3 +1,22 @@
+# v0.1.72 (2026-12-07)
+Timing/RNG determinism parity for SKK/SKC, render throughput cleanup, and SKK ground-animation fix.
+
+## Fixes
+- **Fixed SKK ground jump animations**: `postCollisionPin` no longer overwrites `m_isOnGround` on normal ticks (when collision discard is not active), so robot fire/jump animation and other ground-mode jump animations are no longer suppressed during SKK record/play.
+- **Fixed SKC single-seed self-test (BUG-138)**: SKC RNG self-test/save path updated for the single-seed model; save log now reports the actual active attempt seed.
+- **Fixed timing determinism/parity**: unified Lock Delta / Real Time timing parity for SKK, SKC, and normal gameplay; replaced frame-count warp window with FPS-independent `0.5s levelTime`; synchronized `CCScheduler` with physics steps and reset `m_totalTime` at attempt start.
+- **Fixed RNG determinism**: `m_varianceIndex` (`processMoveActionsStep`) and `m_varianceValues` are now deterministic from the attempt seed (SKK/SKC).
+- **Fixed render start timing**: renderer resets next delta time when render starts.
+
+## Improvements
+- **Single RNG Seed (SKK/SKC)**: moved to a single `uint64_t` seed (default `1`) for SKC/SKK RNG handling.
+- **Render throughput**: audio encoding and mux/packet writing run in separate threads; Fast Render uses an internal batch loop and removes the `waitForRingSpace` OS-sleep regression; added wall-clock encoder stall handling diagnostics.
+- **Physics/render performance**: inline CCRect getter patch for 2.2091 `collisionCheckObjects`; VSync/render-path cleanup for active render.
+- **Hook/build cleanup**: merged duplicate `$modify` hooks, removed empty passthrough hooks, disabled inactive optional hooks (wave trail fix / safe mode toggles), moved UILayer offset to `version_offsets.hpp`, and avoided regenerating `ast_wasm_blob.cpp` on every build.
+
+---
+
+
 # v0.1.71 (2026-12-05)
 Timing/render stability update: SKK LD/RT parity with SKC, timewarp/tick-plan fixes, and render safety check.
 
@@ -9,7 +28,6 @@ Timing/render stability update: SKK LD/RT parity with SKC, timewarp/tick-plan fi
 - **Render stop timing cleanup**: after render stop, reset `CCScheduler::setNextDeltaTimeZero` (Quartz/Silicate parity).
 
 ---
-
 
 # v0.1.7 (2026-12-02)
 SKK playback m_position/post-collision repin and SKC reset timing-carry diagnostics (live retest pending).

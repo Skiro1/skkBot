@@ -223,7 +223,7 @@ public:
     GameObject* noclipLastDeathObject = nullptr;
 
     bool rngLocked = true;
-    static constexpr unsigned int rngSeedVal = 100;
+    static constexpr unsigned int rngSeedVal = 1;
     uintptr_t capturedRngState = 0;
 
     double gameSpeed = 1.0;
@@ -1913,10 +1913,7 @@ bool syncAccuracyFromGame() {
     }
 
     static constexpr uint64_t forcedAttemptSeed() {
-        uint64_t z = static_cast<uint64_t>(rngSeedVal) + 0x9E3779B97F4A7C15ull;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-        return z ^ (z >> 31);
+        return static_cast<uint64_t>(rngSeedVal);
     }
 
     uint64_t macroSetupSeed() const {
@@ -1979,24 +1976,7 @@ bool syncAccuracyFromGame() {
     }
 
     void captureVarianceSnapshot(SkMacro& snapshot) const {
-        if (!activeSk || !activeSkMatchesCurrentLevel()) {
-            return;
-        }
-        auto* playLayer = PlayLayer::get();
-        if (!playLayer) {
-            return;
-        }
         snapshot.varianceOverrides.clear();
-        size_t index = 0;
-        for (const float& value : playLayer->m_varianceValues) {
-            if (value != 0.0f && std::isfinite(value) && index < playLayer->m_varianceValues.size()) {
-                SkVarianceEntry entry;
-                entry.index = static_cast<uint16_t>(index);
-                entry.value = value;
-                snapshot.varianceOverrides.push_back(entry);
-            }
-            ++index;
-        }
     }
 
     void applyVarianceOverrides() {
@@ -2010,10 +1990,18 @@ bool syncAccuracyFromGame() {
         if (!playLayer) {
             return;
         }
-        std::fill(playLayer->m_varianceValues.begin(), playLayer->m_varianceValues.end(), 0.0f);
-        for (auto const& entry : activeSk->varianceOverrides) {
-            if (entry.index < playLayer->m_varianceValues.size()) {
-                playLayer->m_varianceValues[entry.index] = entry.value;
+        if (!activeSk->varianceOverrides.empty()) {
+            std::fill(playLayer->m_varianceValues.begin(), playLayer->m_varianceValues.end(), 0.0f);
+            for (auto const& entry : activeSk->varianceOverrides) {
+                if (entry.index < playLayer->m_varianceValues.size()) {
+                    playLayer->m_varianceValues[entry.index] = entry.value;
+                }
+            }
+        } else {
+            uint64_t varianceState = macroSetupSeed();
+            for (float& v : playLayer->m_varianceValues) {
+                v = static_cast<float>(static_cast<double>(varianceState & 0xFFFFULL) / 32768.0 - 1.0);
+                varianceState = 214013ULL * varianceState + 2531011ULL;
             }
         }
         if (auto* em = playLayer->m_effectManager) {

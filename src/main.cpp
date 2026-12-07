@@ -18,6 +18,7 @@
 #ifdef GEODE_IS_WINDOWS
 #include "physics/step_grid_hooks.hpp"
 #include "physics/cocos_string_opt.hpp"
+#include "physics/collision_bounds.hpp"
 #include "core/rng_lock.hpp"
 #include "core/ui_input_wall.hpp"
 #include "version_offsets.hpp"
@@ -661,6 +662,7 @@ $on_mod(Loaded) {
     skk::installRngMidhooks();
 
     skk::installCocosStringOpt();
+    skk::installCollisionBoundsOpt();
 #endif
 
     skkbot2::gui::get().init();

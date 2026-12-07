@@ -3,6 +3,7 @@
 #include "core/frame_stepper.hpp"
 #include "core/hotpath.hpp"
 #include "core/playback_fps.hpp"
+#include "core/rng_lock.hpp"
 #include "core/step_trace.hpp"
 #include "core/step_profiler.hpp"
 #include "version_offsets.hpp"
@@ -54,6 +55,8 @@ namespace {
     static ExpectedTicksType g_expectedTicks = 0;
     static geode::Patch* g_expectedTicksPatch = nullptr;
     static bool g_expectedTicksPatchAttempted = false;
+    static double g_warpPerStepUntilLT = -1.0;
+    static constexpr double kWarpPerStepWindowSec = 0.5;
 
     static std::optional<size_t> findHexPattern(uint8_t* base, size_t size, std::string_view textPattern) {
         std::vector<uint8_t> bytes;
@@ -416,6 +419,13 @@ namespace {
     constexpr double kLockCadenceTolerance = 0.05;
 
     static double g_extraDelta = 0.0;
+    static bool g_skipLayerPhysicsOnce = false;
+    static bool g_zeroVisibilityDtOnce = false;
+    static bool g_lastPlanWasFrozen = false;
+    static int64_t g_lastPlanStepsServed = 0;
+    static double g_lastPlanSimDelta = 0.0;
+
+    static void applyCustomTickPlan(GJBaseGameLayer* layer, double* extraDelta, float dt, ReplayEngine* engine);
 
     static bool skcDeterministicGrid() {
         auto& bot = skk::skc::Bot::get();
@@ -504,6 +514,11 @@ namespace {
                 s_lastAdvSpeed = engine.gameSpeed;
                 engine.lastDriveWall = skkbot2::hot::now();
                 g_extraDelta = 0.0;
+            g_skipLayerPhysicsOnce = false;
+            g_zeroVisibilityDtOnce = false;
+            g_lastPlanWasFrozen = false;
+            g_lastPlanStepsServed = 0;
+            g_lastPlanSimDelta = 0.0;
                 skkbot2::timing::reset_refresh_clock();
                 if (auto* pl = PlayLayer::get()) {
                     pl->m_extraDelta = 0.0f;
@@ -594,8 +609,7 @@ namespace {
             if (!rendering && !realTimeActive && frame_dt > 0.25f) {
                 frame_dt = 0.25f;
             }
-            if (!rendering && realTimeActive && !gridForce &&
-                wallGapNow > 0.0f) {
+            if (!rendering && realTimeActive && wallGapNow > 0.0f) {
                 const double stallCapSeconds =
                     60.0 * static_cast<double>(step);
                 frame_dt = static_cast<float>(std::min(
@@ -667,15 +681,22 @@ namespace {
                         engine.lockAnchorPendingFps = 0;
                         engine.lockAnchorPendingHits = 0;
                         engine.lockLearnsWindow.clear();
+                    } else if (engine.lockAnchorFps > 0 &&
+                               snapped * 4 < engine.lockAnchorFps * 3) {
+                        engine.lockAnchorPendingFps = 0;
+                        engine.lockAnchorPendingHits = 0;
+                        engine.lockLearnsWindow.clear();
                     } else if (snapped == engine.lockAnchorPendingFps) {
                         engine.lockAnchorPendingHits += 1;
                         engine.lockLearnsWindow.clear();
-                        if (engine.lockAnchorPendingHits >= 2) {
+                        const int requiredHits =
+                            (snapped < engine.lockAnchorFps) ? 4 : 2;
+                        if (engine.lockAnchorPendingHits >= requiredHits) {
                             skkbot2::log::info(
                                 "[SKC] cadence re-anchor: {} fps -> {} fps "
-                                "(confirmed over two windows); the step grid "
+                                "(confirmed over {} windows); the step grid "
                                 "re-anchors on the new rate",
-                                engine.lockAnchorFps, snapped);
+                                engine.lockAnchorFps, snapped, requiredHits);
                             engine.lockAnchorFps = snapped;
                             engine.lockLearnedInterval =
                                 1.0f / static_cast<float>(snapped);
@@ -732,9 +753,37 @@ namespace {
                          static_cast<double>(frameTime)));
 
             skkbot2::hot::Timed skkbot2GdBase(skkbot2::hot::SchedVanilla);
-            scheduler->CCScheduler::update(rendering
-                                               ? frameTime
-                                               : speedDelta(engine, frameTime));
+            const float schedDt = rendering
+                ? frameTime
+                : speedDelta(engine, frameTime);
+            auto* play = PlayLayer::get();
+            GJBaseGameLayer* activeLayer = play;
+            if (!activeLayer && skk::gameplay::isEditorPlaytest()) {
+                activeLayer = LevelEditorLayer::get();
+            }
+            const bool layerActive = activeLayer && activeLayer->isRunning() &&
+                (!play || (play->getParent() ==
+                               cocos2d::CCDirector::sharedDirector()->getRunningScene() &&
+                           !play->m_isPaused && play->m_started &&
+                           !play->m_playerDied));
+            if (layerActive) {
+                skkbot2::skcprobe::beginFrame(static_cast<double>(schedDt));
+                applyCustomTickPlan(activeLayer, &g_extraDelta, schedDt, &engine);
+                g_skipLayerPhysicsOnce = true;
+                if (g_lastPlanWasFrozen) {
+                    g_zeroVisibilityDtOnce = true;
+                    scheduler->CCScheduler::update(schedDt);
+                    g_zeroVisibilityDtOnce = false;
+                } else {
+                    const float simSchedDt = g_lastPlanStepsServed > 0
+                        ? static_cast<float>(g_lastPlanSimDelta)
+                        : 0.0f;
+                    scheduler->CCScheduler::update(simSchedDt);
+                }
+                g_skipLayerPhysicsOnce = false;
+            } else {
+                scheduler->CCScheduler::update(schedDt);
+            }
         }
 
         void resetVanillaState(ReplayEngine& engine) {
@@ -743,6 +792,11 @@ namespace {
             engine.tickAccumulator = 0.0f;
             engine.recentlyInitialized = false;
             g_extraDelta = 0.0;
+            g_skipLayerPhysicsOnce = false;
+            g_zeroVisibilityDtOnce = false;
+            g_lastPlanWasFrozen = false;
+            g_lastPlanStepsServed = 0;
+            g_lastPlanSimDelta = 0.0;
         }
 
         void consumeSingleTick(GJBaseGameLayer* layer, ReplayEngine& engine) {
@@ -894,6 +948,9 @@ namespace {
                 if (engine->sessionSampleWallStart <= 0.0) {
                     engine->sessionSampleWallStart = skkbot2::hot::now();
                 }
+                g_lastPlanWasFrozen = true;
+                g_lastPlanStepsServed = 0;
+                g_lastPlanSimDelta = 0.0;
                 setExpectedTicks(0);
                 layer->GJBaseGameLayer::update(dt);
                 return;
@@ -962,10 +1019,13 @@ namespace {
             : lockInterval;
         double promisedFrame = static_cast<double>(frameDt);
         if (lockLocked && lockInterval > 0.0) {
-            if (gridForce) {
+            if (!realTimeActive && skkbot2::fps::macroHolds() &&
+                skkbot2::fps::enabled() && skkbot2::fps::target() > 0.0) {
+                promisedFrame = 1.0 / skkbot2::fps::target();
+            } else if (gridForce) {
                 promisedFrame = forcedRealTime ? static_cast<double>(frameDt)
                                                : skcCadence;
-            } else if (lockDeltaActive && !gridForce) {
+            } else if (lockDeltaActive) {
                 promisedFrame = lockPromise;
             } else if (realTimeActive) {
                 promisedFrame = static_cast<double>(frameDt);
@@ -979,8 +1039,9 @@ namespace {
         }
         const double steadyState = timestep > 0.0 ? promisedFrame / timestep : 1.0;
 
+        const bool isRendering = skkbot2::render::Renderer::get().isRecording();
         int64_t stepCap = std::numeric_limits<int64_t>::max();
-        if (!lockDeltaActive && !realTimeActive) {
+        if (!lockDeltaActive && !isRendering) {
             double interval = cocos2d::CCDirector::sharedDirector()->getAnimationInterval();
             double speed = std::max(static_cast<double>(engine->gameSpeed), 1.0);
             double per_frame = std::ceil(engine->runtimeTickRate() * std::max(interval, 1.0 / 1000.0) * speed);
@@ -1002,6 +1063,13 @@ namespace {
         const double carryBefore = *extraDelta;
         double totalDelta = static_cast<double>(steps) * timestep;
         *extraDelta -= totalDelta;
+        if (realTimeActive && !lockDeltaActive && !isRendering && steps < wantedSteps) {
+            constexpr double kRealTimeMaxBacklog = 0.10;
+            if (*extraDelta > kRealTimeMaxBacklog) {
+                engine->lockBacklogDropped += (*extraDelta - kRealTimeMaxBacklog);
+                *extraDelta = kRealTimeMaxBacklog;
+            }
+        }
 
         if (steps < wantedSteps) {
             const double backlog = static_cast<double>(wantedSteps - steps) * timestep;
@@ -1212,6 +1280,7 @@ namespace {
 
         const double planLevelBefore = layer->m_gameState.m_levelTime;
         int64_t stepsServed = 0;
+        double simDeltaServed = 0.0;
 #if defined(GEODE_IS_ARM_MAC)
         engine->customTickPlanActive = true;
         for (int64_t i = 0; i < steps; ++i) {
@@ -1222,9 +1291,12 @@ namespace {
         engine->customTickPlanActive = false;
 #else
         if (steps <= 0) {
+            g_lastPlanWasFrozen = false;
+            g_lastPlanStepsServed = 0;
+            g_lastPlanSimDelta = 0.0;
             setExpectedTicks(0);
             layer->updateCamera(static_cast<float>(frameDt));
-            layer->updateVisibility(static_cast<float>(frameDt));
+            layer->updateVisibility(0.0f);
             batProbe(layer, 0, 0.0, planLevelBefore, engine);
             return;
         }
@@ -1241,35 +1313,79 @@ namespace {
                 static_cast<double>(layer->m_gameState.m_timeWarp));
         }
 #endif
-        for (int64_t i = 0; i < steps; ++i) {
+        if (g_warpPerStepUntilLT >= 0.0 && planLevelBefore + 2.0 < g_warpPerStepUntilLT) {
+            g_warpPerStepUntilLT = -1.0;
+        }
+        const bool warpWindowActive =
+            (g_warpPerStepUntilLT >= 0.0 && planLevelBefore <= g_warpPerStepUntilLT);
+        bool useBatchPath = false;
 #if defined(GEODE_IS_WINDOWS)
-            if (*resumeTimerPtr > 0) {
-                const int savedResume = *resumeTimerPtr;
-                const double savedExtra = *extraDeltaPtr;
-                setExpectedTicks(0);
-                layer->GJBaseGameLayer::update(0.f);
-                *extraDeltaPtr = savedExtra;
-                if (savedResume == *resumeTimerPtr) {
-                    skkbot2::log::warn("[TPS-PLAN] resumeTimer={} did not decrement, breaking plan (stepsServed={}/{})",
-                        savedResume, stepsServed, steps);
-                    break;
-                }
-                continue;
-            }
-            *extraDeltaPtr = 0.0;
+        useBatchPath = (steps > 1 && *resumeTimerPtr == 0 && !warpWindowActive);
 #endif
-            const double stepWarp = std::clamp(
+        if (useBatchPath) {
+            const double batchWarp = std::clamp(
                 static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
-            const double stepDt = engine->fixedPhysicsDelta(stepWarp);
-            setExpectedTicks(1);
-            layer->GJBaseGameLayer::update(static_cast<float>(stepDt));
-            ++stepsServed;
+            const double batchStepDt = engine->fixedPhysicsDelta(batchWarp);
 #if defined(GEODE_IS_WINDOWS)
             *extraDeltaPtr = 0.0;
 #endif
-            if (i + 1 < steps) {
-                const double ltNow = layer->m_gameState.m_levelTime;
-                if (ltNow < planLevelBefore - 1e-6) break;
+            const double batchTotalSimDt = batchStepDt * static_cast<double>(steps);
+            setExpectedTicks(steps);
+            layer->GJBaseGameLayer::update(
+                static_cast<float>(batchTotalSimDt));
+            stepsServed = steps;
+            simDeltaServed = batchTotalSimDt;
+#if defined(GEODE_IS_WINDOWS)
+            *extraDeltaPtr = 0.0;
+#endif
+            const double warpAfter = std::clamp(
+                static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
+            if (std::abs(warpAfter - batchWarp) > 1e-5) {
+                g_warpPerStepUntilLT =
+                    layer->m_gameState.m_levelTime + kWarpPerStepWindowSec;
+                skkbot2::log::info(
+                    "[TPS-WARP] transition {:.4f} -> {:.4f} inside batch (steps={}), switching to per-step window ({:.2f}s levelTime)",
+                    batchWarp, warpAfter, steps, kWarpPerStepWindowSec);
+            }
+        } else {
+            double prevStepWarp = std::clamp(
+                static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
+            for (int64_t i = 0; i < steps; ++i) {
+#if defined(GEODE_IS_WINDOWS)
+                if (*resumeTimerPtr > 0) {
+                    const int savedResume = *resumeTimerPtr;
+                    const double savedExtra = *extraDeltaPtr;
+                    setExpectedTicks(0);
+                    layer->GJBaseGameLayer::update(0.f);
+                    *extraDeltaPtr = savedExtra;
+                    if (savedResume == *resumeTimerPtr) {
+                        skkbot2::log::warn("[TPS-PLAN] resumeTimer={} did not decrement, breaking plan (stepsServed={}/{})",
+                            savedResume, stepsServed, steps);
+                        break;
+                    }
+                    continue;
+                }
+                *extraDeltaPtr = 0.0;
+#endif
+                const double stepWarp = std::clamp(
+                    static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
+                if (std::abs(stepWarp - prevStepWarp) > 1e-5) {
+                    g_warpPerStepUntilLT =
+                        layer->m_gameState.m_levelTime + kWarpPerStepWindowSec;
+                    prevStepWarp = stepWarp;
+                }
+                const double stepDt = engine->fixedPhysicsDelta(stepWarp);
+                setExpectedTicks(1);
+                layer->GJBaseGameLayer::update(static_cast<float>(stepDt));
+                ++stepsServed;
+                simDeltaServed += stepDt;
+#if defined(GEODE_IS_WINDOWS)
+                *extraDeltaPtr = 0.0;
+#endif
+                if (i + 1 < steps) {
+                    const double ltNow = layer->m_gameState.m_levelTime;
+                    if (ltNow < planLevelBefore - 1e-6) break;
+                }
             }
         }
 
@@ -1324,12 +1440,21 @@ namespace {
             }
         }
         batProbe(layer, stepsServed, totalDelta, planLevelBefore, engine);
+        g_lastPlanWasFrozen = false;
+        g_lastPlanStepsServed = stepsServed;
+        g_lastPlanSimDelta = simDeltaServed;
     }}
 
 void resetSimulationTimingState() {
     auto& controller = timingController();
     setExpectedTicks(0);
+    g_warpPerStepUntilLT = -1.0;
     g_extraDelta = 0.0;
+    g_skipLayerPhysicsOnce = false;
+    g_zeroVisibilityDtOnce = false;
+    g_lastPlanWasFrozen = false;
+    g_lastPlanStepsServed = 0;
+    g_lastPlanSimDelta = 0.0;
     skkbot2::timing::reset_refresh_clock();
 
     if (auto* engine = ReplayEngine::get()) {
@@ -1344,6 +1469,11 @@ void disableExpectedTicksPatch() {
 
 void dropCarry() {
     g_extraDelta = 0.0;
+    g_skipLayerPhysicsOnce = false;
+    g_zeroVisibilityDtOnce = false;
+    g_lastPlanWasFrozen = false;
+    g_lastPlanStepsServed = 0;
+    g_lastPlanSimDelta = 0.0;
     skkbot2::timing::reset_refresh_clock();
     if (auto* play = PlayLayer::get()) {
         play->m_extraDelta = 0.0f;
@@ -1367,6 +1497,11 @@ class $modify(TickControlPlayLayer, PlayLayer) {
     }
 
     void updateVisibility(float dt) {
+        if (g_zeroVisibilityDtOnce) {
+            m_fields->pulseFixAccum = 0.0;
+            PlayLayer::updateVisibility(0.0f);
+            return;
+        }
         auto* engine = ReplayEngine::get();
         if (engine->pulseFix && skkbot2::render::Renderer::get().isRecording()
             && engine->runtimeTickRate() > ReplayEngine::kBaseTickRate) {
@@ -1554,6 +1689,9 @@ bool isEntryFrozen() {
 
 class $modify(PhysicsControlLayer, GJBaseGameLayer) {
     void update(float dt) {
+        if (g_skipLayerPhysicsOnce) {
+            return;
+        }
         skkbot2::entryFreezeWatch(this);
         skkbot2::skcprobe::beginFrame(static_cast<double>(dt));
         auto* engine = ReplayEngine::get();
@@ -1589,6 +1727,11 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
             }
 
             g_extraDelta = 0.0;
+            g_skipLayerPhysicsOnce = false;
+            g_zeroVisibilityDtOnce = false;
+            g_lastPlanWasFrozen = false;
+            g_lastPlanStepsServed = 0;
+            g_lastPlanSimDelta = 0.0;
             const double timestep = engine->fixedPhysicsDelta(
                 std::clamp<double>(pl->m_gameState.m_timeWarp, 0.1, 2.0));
             setExpectedTicks(1);
@@ -1639,5 +1782,56 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
         }
 
         return modDelta;
+    }
+
+    void processMoveActionsStep(float dt, bool visibleFrame) {
+        const auto& skcBot = skk::skc::Bot::get();
+        const bool skcActive = skcBot.isRecording() || skcBot.isPlaying();
+        auto* engine = ReplayEngine::get();
+        const bool skkActive = !skcActive && engine &&
+            (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE);
+
+        if ((skcActive || skkActive) &&
+            (static_cast<GJBaseGameLayer*>(this) == static_cast<GJBaseGameLayer*>(PlayLayer::get()) ||
+             skk::gameplay::isEditorPlaytest())) {
+            const uint64_t seed = skk::currentAttemptSeed();
+            auto hashObject = [seed](GameObject* object, int group, int index) -> int {
+                const uint64_t h =
+                    seed *
+                    static_cast<uint64_t>(static_cast<int>(object->m_objectID) + 5541) *
+                    static_cast<uint64_t>(static_cast<int>(std::fabs(object->m_startPosition.x) + 1.0f)) *
+                    static_cast<uint64_t>(static_cast<int>(std::fabs(object->m_startPosition.y) + 1.0f)) *
+                    static_cast<uint64_t>(static_cast<int>(object->m_zLayer) + 2137) *
+                    static_cast<uint64_t>(static_cast<int>(object->m_groupCount) + 6969) *
+                    static_cast<uint64_t>((object->m_isObjectBlack ? 420 : 0) + 14) *
+                    static_cast<uint64_t>(static_cast<int>(std::fabs(object->m_startRotationX) * 6.7f + 1.0f) * (index + 67)) *
+                    static_cast<uint64_t>(group + 2137);
+                return static_cast<int>(h % 1777ULL);
+            };
+            auto seedGroup = [&](int group) {
+                cocos2d::CCArray* objects = this->getGroup(group);
+                if (!objects) return;
+                const int count = static_cast<int>(objects->count());
+                for (int i = 0; i < count; ++i) {
+                    if (auto* object = static_cast<GameObject*>(objects->objectAtIndex(i))) {
+                        object->m_varianceIndex = hashObject(object, group, i);
+                    }
+                }
+            };
+            for (auto const& a : m_gameState.m_advanceFollowInstances) {
+                seedGroup(a.m_group);
+            }
+            for (auto const& a : m_gameState.m_rotateEffectInstances) {
+                seedGroup(a.m_targetID);
+            }
+            for (auto const& a : m_gameState.m_scaleEffectInstances) {
+                seedGroup(a.m_targetID);
+            }
+            for (auto const& a : m_gameState.m_moveEffectInstances) {
+                seedGroup(a.m_targetID);
+            }
+        }
+
+        GJBaseGameLayer::processMoveActionsStep(dt, visibleFrame);
     }
 };

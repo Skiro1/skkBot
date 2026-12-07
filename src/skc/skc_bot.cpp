@@ -232,8 +232,14 @@ void Bot::startPlayback() {
     }
     applySessionAccuracy(false, false);
     auto& gui = skkbot2::gui::get();
-    gui.lockDelta = m_macro.header.lockDeltaMode;
-    gui.realTime = m_macro.header.realTimeMode;
+    const bool newLockDelta = m_macro.header.lockDeltaMode && !m_macro.header.realTimeMode;
+    const bool newRealTime = m_macro.header.realTimeMode && !m_macro.header.lockDeltaMode;
+    if (gui.lockDelta != newLockDelta || gui.realTime != newRealTime) {
+        gui.lockDelta = newLockDelta;
+        gui.realTime = newRealTime;
+        Mod::get()->setSavedValue("gui_timing_lock_delta", newLockDelta);
+        Mod::get()->setSavedValue("gui_timing_real_time", newRealTime);
+    }
     if (auto* engine = ReplayEngine::get()) {
         const bool macroPhysics21 = m_macro.header.physics21 || m_macro.physics21;
         engine->physics21 = macroPhysics21;
@@ -1075,10 +1081,12 @@ bool Bot::save(const std::filesystem::path& path) {
     const bool seedWanted =
         geode::Mod::get()->getSavedValue<bool>("gui_record_seed", true);
     m_macro.wireSeedStamp = seedWanted ? 1 : -1;
-    if (seedWanted && m_macro.rngJournal.empty()) {
-        skkbot2::log::warn(
-            "[SKC] SEED: RNG-журнал ПУСТ - файл уйдёт без якорей, сид "
-            "записанного мира на плейбэке не запинится (SAVE seed=on)");
+    if (seedWanted) {
+        const uint64_t savedSeed =
+            m_macro.rngSeed != 0 ? m_macro.rngSeed : skk::skc::kSkcLayerSeed;
+        skkbot2::log::info(
+            "[SKC] SEED: saving single seed = {} (v6 tail, SAVE seed=on)",
+            savedSeed);
     }
 
     if (!saveToFile(path, m_macro)) {

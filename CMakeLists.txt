@@ -1,11 +1,11 @@
-cmake_minimum_required(VERSION 3.25)
+﻿cmake_minimum_required(VERSION 3.25)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(skkBot2 VERSION 0.1.0 LANGUAGES CXX C)
+project(skkBot2 VERSION 0.1.71 LANGUAGES CXX C)
 
 include(CTest)
 
@@ -62,6 +62,7 @@ set(SKKBOT2_SOURCES
     src/physics/step_grid_hooks.cpp
     src/physics/near_movers.cpp
     src/physics/cocos_string_opt.cpp
+    src/physics/collision_bounds.cpp
     src/physics/particle_spam_opt.cpp
     src/physics/phys_ring_jump.cpp
     src/logger/logger.cpp
@@ -183,13 +184,17 @@ if (WIN32)
     target_sources(wamr PRIVATE ${WAMR_STUB})
 
     # Embed the converter module rather than shipping a 1.9 MB sidecar, so the
-    # .geode stays self-contained. MSVC compiles the byte array in ~4 s.
-    file(READ ${WAMR_AST_WASM} WAMR_AST_HEX HEX)
-    string(REGEX REPLACE "(..)" "0x\\1," WAMR_AST_BYTES "${WAMR_AST_HEX}")
+    # .geode stays self-contained. Regenerate only when ast.wasm actually changes
+    # so incremental builds don't recompile the 1.9 MB byte array every time.
     set(WAMR_BLOB ${CMAKE_CURRENT_BINARY_DIR}/generated/ast_wasm_blob.cpp)
-    file(WRITE ${WAMR_BLOB}
-        "extern \"C\" const unsigned char skk_ast_wasm[] = {${WAMR_AST_BYTES}0x00};\n"
-        "extern \"C\" const unsigned int skk_ast_wasm_len = sizeof(skk_ast_wasm) - 1;\n")
+    if (NOT EXISTS "${WAMR_BLOB}" OR "${WAMR_AST_WASM}" IS_NEWER_THAN "${WAMR_BLOB}")
+        file(READ ${WAMR_AST_WASM} WAMR_AST_HEX HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," WAMR_AST_BYTES "${WAMR_AST_HEX}")
+        file(WRITE ${WAMR_BLOB}
+            "extern \"C\" const unsigned char skk_ast_wasm[] = {${WAMR_AST_BYTES}0x00};\n"
+            "extern \"C\" const unsigned int skk_ast_wasm_len = sizeof(skk_ast_wasm) - 1;\n")
+    endif()
+    set_source_files_properties(${WAMR_BLOB} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
     list(APPEND SKKBOT2_SOURCES
         src/format/ast/ast_wasm.cpp
@@ -299,16 +304,16 @@ if (WIN32)
 
     # Always emit a PDB for the DLL. Geode's crash reports only carry raw
     # offsets (skiro1.skk-bot.dll + 0x...), which are unresolvable without a
-    # matching symbol file Р Р†Р вЂљРІР‚Сњ a null-vtable crash inside the game loop produced a
+    # matching symbol file Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ a null-vtable crash inside the game loop produced a
     # trace nobody could attribute. The PDB is written next to the binary; put
     # it in the .geode zip so the loader can find it next to the DLL.
     target_compile_options(${PROJECT_NAME} PRIVATE /Zi /FS)
-    # C1060 (не хватает кучи компилятора) на гигантских TU (step_trace,
-    # replay_engine) с PCH из SDK v6: /Zm расширяет лимит кучи cl.exe.
+    # C1060 (РЅРµ С…РІР°С‚Р°РµС‚ РєСѓС‡Рё РєРѕРјРїРёР»СЏС‚РѕСЂР°) РЅР° РіРёРіР°РЅС‚СЃРєРёС… TU (step_trace,
+    # replay_engine) СЃ PCH РёР· SDK v6: /Zm СЂР°СЃС€РёСЂСЏРµС‚ Р»РёРјРёС‚ РєСѓС‡Рё cl.exe.
     target_compile_options(${PROJECT_NAME} PRIVATE /Zm250)
     target_link_options(${PROJECT_NAME} PRIVATE /DEBUG)
-    # MAP-файл для офлайн-мапинга RVA сэмпл-профилировщика (Step Profiler):
-    # отчёт даёт RVA внутри skiro1.skk-bot.dll, по MAP находим функцию.
+    # MAP-С„Р°Р№Р» РґР»СЏ РѕС„Р»Р°Р№РЅ-РјР°РїРёРЅРіР° RVA СЃСЌРјРїР»-РїСЂРѕС„РёР»РёСЂРѕРІС‰РёРєР° (Step Profiler):
+    # РѕС‚С‡С‘С‚ РґР°С‘С‚ RVA РІРЅСѓС‚СЂРё skiro1.skk-bot.dll, РїРѕ MAP РЅР°С…РѕРґРёРј С„СѓРЅРєС†РёСЋ.
     target_link_options(${PROJECT_NAME} PRIVATE "/MAP:${CMAKE_BINARY_DIR}/skkBot2.map")
     set_property(TARGET ${PROJECT_NAME}
                  PROPERTY PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Release")

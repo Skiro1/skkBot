@@ -50,8 +50,8 @@ void restoreTripleRng(TripleRngState const& state) {
 uint64_t currentAttemptSeed() {
     auto& bot = skk::skc::Bot::get();
     if (bot.isRecording() || bot.isPlaying()) {
-        if (bot.getMacro().wireSeedStamp > 0) {
-            return static_cast<uint64_t>(bot.getMacro().wireSeedStamp);
+        if (bot.getMacro().rngSeed != 0) {
+            return bot.getMacro().rngSeed;
         }
         return skk::skc::kSkcLayerSeed;
     }

@@ -155,6 +155,7 @@ public:
     enum class Stage { Drive, Sim, Grab, Preview, ViewUi, Swap, Frame };
     void noteStage(double ms, Stage which);
     static double nowWall();
+    bool ringFull();
 
 private:
     bool startEncoder(const std::string& outPath);
@@ -173,9 +174,11 @@ private:
     void freeAudio();
 
     bool tryAcquireSlot();
-    bool ringFull();
     void commitSlot(const render::GrabResult& frame, int64_t pts);
     void encodeThreadMain();
+    void audioThreadMain();
+    void muxThreadMain();
+    void enqueueMuxPacket(AVPacket*& pkt);
 
     void storeWindowFbSize(float fbW, float fbH);
 
@@ -275,7 +278,7 @@ private:
     int m_audioBitrate = 320;
     double m_audioFadeInSec = 0.0;
     double m_audioFadeOutSec = 0.0;
-    double m_audioFadeOutRemain = 0.0;
+    std::atomic<double> m_audioFadeOutRemain{0.0};
     int m_audioFadeDiag = 0;
     std::string m_audioCodecUsed;
     float m_musicVolume = 1.0f;
@@ -325,6 +328,12 @@ private:
     int m_audioSampleRate = 0;
     int m_audioChannels = 2;
     std::mutex m_muxMu;
+    std::condition_variable m_muxCv;
+    std::vector<AVPacket*> m_muxQueue;
+    std::vector<AVPacket*> m_muxPool;
+    bool m_muxClosed = false;
+    std::thread m_muxThread;
+    static constexpr size_t kMaxMuxQueuePackets = 2048;
 
     struct RingEntry {
         const uint8_t* ptr = nullptr;
@@ -342,6 +351,13 @@ private:
     std::thread m_encThread;
     std::atomic<bool> m_encRunning{false};
     std::atomic<uint64_t> m_encHeartbeatMs{0};
+
+    std::thread m_audioThread;
+    std::mutex m_audioQMu;
+    std::condition_variable m_audioQCv;
+    bool m_audioQClosed = false;
+    bool m_audioWorkPending = false;
+    std::atomic<bool> m_audioThreadRunning{false};
 
     const AVCodec* mCodec = nullptr;
     AVCodecContext* mCtx = nullptr;

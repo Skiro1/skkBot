@@ -6,6 +6,7 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <cmath>
 #include <algorithm>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -36,6 +37,30 @@ struct VanillaFlags {
 
 static VanillaFlags s_vanillaFlags;
 static bool s_wasEnabled = false;
+static std::vector<geode::Hook*> s_hotHooks;
+static int s_hooksEnabledState = -1;
+
+static void syncHotHooks(bool enable) {
+    if (s_hooksEnabledState == static_cast<int>(enable)) return;
+    s_hooksEnabledState = static_cast<int>(enable);
+    for (auto* h : s_hotHooks) {
+        if (!h) continue;
+        if (enable && !h->isEnabled()) {
+            (void)h->enable();
+        } else if (!enable && h->isEnabled()) {
+            (void)h->disable();
+        }
+    }
+}
+
+static void registerHotHooks(auto& self) {
+    for (auto& [name, h] : self.m_hooks) {
+        if (h) {
+            h->setAutoEnable(false);
+            s_hotHooks.push_back(h.get());
+        }
+    }
+}
 
 bool isEnabled() {
     auto* engine = ReplayEngine::get();
@@ -141,16 +166,26 @@ void syncState(GJBaseGameLayer* layer) {
         restoreVanillaFlags(layer);
         s_wasEnabled = false;
     }
+    if (s_hooksEnabledState != static_cast<int>(enabled)) {
+        geode::Loader::get()->queueInMainThread([enabled]() {
+            syncHotHooks(enabled);
+        });
+    }
 }
 
 void onLevelExit() {
     s_vanillaFlags.valid = false;
     s_wasEnabled = false;
+    syncHotHooks(isEnabled());
 }
 
 }
 
 class $modify(Legacy21PlayerObject, PlayerObject) {
+    static void onModify(auto& self) {
+        skkbot2::physics21::registerHotHooks(self);
+    }
+
     void update(float dt) {
         if (m_gameLayer) {
             skkbot2::physics21::syncState(m_gameLayer);
@@ -332,6 +367,10 @@ class $modify(Legacy21PlayLayer, PlayLayer) {
 };
 
 class $modify(Legacy21GameLayer, GJBaseGameLayer) {
+    static void onModify(auto& self) {
+        skkbot2::physics21::registerHotHooks(self);
+    }
+
     void checkRepellPlayer() {
         if (skkbot2::physics21::isEnabled()) {
             return;

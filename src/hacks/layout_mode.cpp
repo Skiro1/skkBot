@@ -1149,24 +1149,61 @@ void clearState() {
 
 }
 
+static std::vector<geode::Hook*> s_layoutHotHooks;
+static int s_layoutHotHooksState = -1;
+
+static void registerLayoutHotHooks(auto& self, bool skipPlayLayerLifecycle = false) {
+    for (auto& [name, h] : self.m_hooks) {
+        if (!h) continue;
+        if (skipPlayLayerLifecycle &&
+            (name == "PlayLayer::init" || name == "PlayLayer::resetLevel" ||
+             name == "PlayLayer::onQuit" || name == "PlayLayer::updateVisibility")) {
+            continue;
+        }
+        h->setAutoEnable(false);
+        s_layoutHotHooks.push_back(h.get());
+    }
+}
+
+static void syncLayoutHotHooks(bool enable) {
+    if (s_layoutHotHooksState == static_cast<int>(enable)) return;
+    s_layoutHotHooksState = static_cast<int>(enable);
+    for (auto* h : s_layoutHotHooks) {
+        if (!h) continue;
+        if (enable && !h->isEnabled()) {
+            (void)h->enable();
+        } else if (!enable && h->isEnabled()) {
+            (void)h->disable();
+        }
+    }
+}
+
 class $modify(LayoutModePlayLayer, PlayLayer) {
+    static void onModify(auto& self) {
+        registerLayoutHotHooks(self, true);
+    }
+
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         skk::layout_mode::clearState();
+        syncLayoutHotHooks(skk::layout_mode::on());
         return PlayLayer::init(level, dontCreateObjects);
     }
 
     void resetLevel() {
         skk::layout_mode::clearState();
+        syncLayoutHotHooks(skk::layout_mode::on());
         PlayLayer::resetLevel();
     }
 
     void onQuit() {
         skk::layout_mode::clearState();
+        syncLayoutHotHooks(false);
         PlayLayer::onQuit();
     }
 
     void updateVisibility(float dt) {
         PlayLayer::updateVisibility(dt);
+        syncLayoutHotHooks(skk::layout_mode::on());
         skk::layout_mode::applyLayout(this);
     }
 
@@ -1201,6 +1238,10 @@ class $modify(LayoutModePlayLayer, PlayLayer) {
 
 
 class $modify(LayoutModeGJBaseGameLayer, GJBaseGameLayer) {
+    static void onModify(auto& self) {
+        registerLayoutHotHooks(self);
+    }
+
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
         if (!m_isEditor && skk::layout_mode::on()) {
@@ -1252,6 +1293,10 @@ class $modify(LayoutModeGJBaseGameLayer, GJBaseGameLayer) {
 };
 
 class $modify(LayoutModeShaderLayer, ShaderLayer) {
+    static void onModify(auto& self) {
+        registerLayoutHotHooks(self);
+    }
+
     void performCalculations() {
         if (skk::layout_mode::on() && !LevelEditorLayer::get()) {
             m_state.m_usesShaders = false;
@@ -1262,6 +1307,10 @@ class $modify(LayoutModeShaderLayer, ShaderLayer) {
 };
 
 class $modify(LayoutModeEffectManager, GJEffectManager) {
+    static void onModify(auto& self) {
+        registerLayoutHotHooks(self);
+    }
+
     void updateEffects(float dt) {
         if (skk::layout_mode::on() && !LevelEditorLayer::get()) {
             m_pulseEffectMap.clear();

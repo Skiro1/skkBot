@@ -378,8 +378,24 @@ Renderer::~Renderer() {
         m_qClosed = true;
     }
     m_qCv.notify_all();
+    {
+        std::lock_guard lk(m_audioQMu);
+        m_audioQClosed = true;
+    }
+    m_audioQCv.notify_all();
+    {
+        std::lock_guard lk(m_muxMu);
+        m_muxClosed = true;
+    }
+    m_muxCv.notify_all();
     if (m_encThread.joinable()) {
         m_encThread.detach();
+    }
+    if (m_audioThread.joinable()) {
+        m_audioThread.detach();
+    }
+    if (m_muxThread.joinable()) {
+        m_muxThread.detach();
     }
     mRecording.store(false);
 }
@@ -907,16 +923,8 @@ void Renderer::encodeOneFrame(const uint8_t* nv12, int64_t pts, bool alreadyOwne
                     mPkt->duration, mPkt->pts, mPkt->dts);
             }
             mPkt->stream_index = 0;
-            int wret = 0;
-            {
-                std::lock_guard<std::mutex> lock(m_muxMu);
-                wret = m_ff.av_interleaved_write_frame(mFmt, mPkt);
-            }
-            if (wret < 0) {
-                skkbot2::log::error("[RENDER] write_frame: {}",
-                                    ffErrString(&m_ff, wret));
-            }
-            m_ff.av_packet_unref(mPkt);
+            enqueueMuxPacket(mPkt);
+            if (!mPkt) break;
         }
         m_encDrainMs += (nowS() - drainT0) * 1e3;
     };
@@ -1028,11 +1036,8 @@ void Renderer::encodeCudaFrame(AVFrame* hwFrame, int64_t pts, int slot) {
             }
             m_ff.av_packet_rescale_ts(mPkt, mCtx->time_base, mFmt->streams[0]->time_base);
             mPkt->stream_index = 0;
-            {
-                std::lock_guard<std::mutex> lock(m_muxMu);
-                m_ff.av_interleaved_write_frame(mFmt, mPkt);
-            }
-            m_ff.av_packet_unref(mPkt);
+            enqueueMuxPacket(mPkt);
+            if (!mPkt) break;
         }
         m_encDrainMs += (nowS() - drainT0) * 1e3;
     };
@@ -1080,15 +1085,28 @@ void Renderer::flush() {
         m_ff.av_packet_rescale_ts(mPkt, mCtx->time_base,
                                   mFmt->streams[0]->time_base);
         mPkt->stream_index = 0;
-        {
-            std::lock_guard<std::mutex> lock(m_muxMu);
-            m_ff.av_interleaved_write_frame(mFmt, mPkt);
-        }
-        m_ff.av_packet_unref(mPkt);
+        enqueueMuxPacket(mPkt);
+        if (!mPkt) break;
     }
-    flushAudio();
+    if (m_audioThread.joinable()) {
+        {
+            std::lock_guard lk(m_audioQMu);
+            m_audioQClosed = true;
+        }
+        m_audioQCv.notify_all();
+        m_audioThread.join();
+    } else {
+        flushAudio();
+    }
+    if (m_muxThread.joinable()) {
+        {
+            std::lock_guard lk(m_muxMu);
+            m_muxClosed = true;
+        }
+        m_muxCv.notify_all();
+        m_muxThread.join();
+    }
     {
-        std::lock_guard<std::mutex> lock(m_muxMu);
         int ret = m_ff.av_write_trailer(mFmt);
         if (ret < 0) {
             skkbot2::log::error("[RENDER] av_write_trailer: {}",
@@ -1101,6 +1119,17 @@ void Renderer::freeEncoder() {
     if (mPkt) {
         m_ff.av_packet_free(&mPkt);
         mPkt = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_muxMu);
+        for (AVPacket* p : m_muxQueue) {
+            if (p) m_ff.av_packet_free(&p);
+        }
+        m_muxQueue.clear();
+        for (AVPacket* p : m_muxPool) {
+            if (p) m_ff.av_packet_free(&p);
+        }
+        m_muxPool.clear();
     }
     if (mCtx) {
         m_ff.avcodec_free_context(&mCtx);
@@ -1301,6 +1330,13 @@ void Renderer::audioPump(double levelTime) {
         return;
     }
     AudioCapture::get().pump(levelTime);
+    if (mCapturedFrames.load(std::memory_order_acquire) > 0) {
+        {
+            std::lock_guard lk(m_audioQMu);
+            m_audioWorkPending = true;
+        }
+        m_audioQCv.notify_one();
+    }
 }
 
 void Renderer::logPerfSnapshot(GJBaseGameLayer* ) {
@@ -1426,7 +1462,7 @@ void Renderer::audioEncodePending() {
     if (!m_audioCtx || !m_audioPkt) {
         return;
     }
-    if (mLastPts < 0) {
+    if (mCapturedFrames.load(std::memory_order_acquire) == 0) {
         m_audioAccum.clear();
         return;
     }
@@ -1453,8 +1489,9 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
             gain = std::max(t / m_audioFadeInSec, 0.0);
         }
     }
-    if (m_audioFadeOutSec > 0.0 && m_audioFadeOutRemain < m_audioFadeOutSec) {
-        gain = std::min(gain, std::max(m_audioFadeOutRemain / m_audioFadeOutSec, 0.0));
+    const double fadeRemain = m_audioFadeOutRemain.load(std::memory_order_relaxed);
+    if (m_audioFadeOutSec > 0.0 && fadeRemain < m_audioFadeOutSec) {
+        gain = std::min(gain, std::max(fadeRemain / m_audioFadeOutSec, 0.0));
     }
     const float gainF = static_cast<float>(gain);
 
@@ -1466,7 +1503,7 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
             m_audioFadeDiag, pts,
             m_audioSampleRate > 0 ? static_cast<double>(pts) / m_audioSampleRate
                                   : 0.0,
-            gain, m_audioFadeInSec, m_audioFadeOutSec, m_audioFadeOutRemain,
+            gain, m_audioFadeInSec, m_audioFadeOutSec, fadeRemain,
             m_audioSampleRate,
             m_audioCtx ? m_audioCtx->sample_rate : -1,
             m_audioCtx ? static_cast<int>(m_audioCtx->sample_fmt) : -1);
@@ -1509,15 +1546,8 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
         m_ff.av_packet_rescale_ts(m_audioPkt, m_audioCtx->time_base,
                                   m_audioStream->time_base);
         m_audioPkt->stream_index = m_audioStream->index;
-        {
-            std::lock_guard<std::mutex> lock(m_muxMu);
-            int wret = m_ff.av_interleaved_write_frame(mFmt, m_audioPkt);
-            if (wret < 0) {
-                skkbot2::log::error("[RENDER] audio write_frame: {}",
-                                    ffErrString(&m_ff, wret));
-            }
-        }
-        m_ff.av_packet_unref(m_audioPkt);
+        enqueueMuxPacket(m_audioPkt);
+        if (!m_audioPkt) break;
         m_audioPackets++;
     }
 }
@@ -1538,15 +1568,8 @@ void Renderer::flushAudio() {
         m_ff.av_packet_rescale_ts(m_audioPkt, m_audioCtx->time_base,
                                   m_audioStream->time_base);
         m_audioPkt->stream_index = m_audioStream->index;
-        {
-            std::lock_guard<std::mutex> lock(m_muxMu);
-            int wret = m_ff.av_interleaved_write_frame(mFmt, m_audioPkt);
-            if (wret < 0) {
-                skkbot2::log::error("[RENDER] audio flush write: {}",
-                                    ffErrString(&m_ff, wret));
-            }
-        }
-        m_ff.av_packet_unref(m_audioPkt);
+        enqueueMuxPacket(m_audioPkt);
+        if (!m_audioPkt) break;
         m_audioPackets++;
     }
 }
@@ -1671,6 +1694,9 @@ bool Renderer::begin(PlayLayer* layer) {
     m_avSyncHasPrev = false;
     m_avSyncPrevPts = -1;
     m_avSyncPrevSim = 0.0;
+    if (auto* director = cocos2d::CCDirector::sharedDirector()) {
+        director->setNextDeltaTimeZero(true);
+    }
     if (auto* pl = PlayLayer::get()) {
 if (pl->m_musicPrepared) {
         pl->startMusic();
@@ -1772,7 +1798,8 @@ if (pl->m_musicPrepared) {
     mRingFullFrames = 0;
     mRingFullSinceS = 0.0;
     mTrailerRemain = std::max(kTrailerHold, m_fadeOutSeconds);
-    m_audioFadeOutRemain = std::max(kTrailerHold, m_audioFadeOutSec);
+    m_audioFadeOutRemain.store(std::max(kTrailerHold, m_audioFadeOutSec),
+                               std::memory_order_relaxed);
     m_pendingFrame = false;
     m_pendingPts = -1;
     m_pendingFadeOut = 1.0f;
@@ -1844,6 +1871,23 @@ if (pl->m_musicPrepared) {
     disableVsyncForRender();
 
     m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
+    {
+        std::lock_guard lk(m_muxMu);
+        m_muxClosed = false;
+        m_muxQueue.clear();
+    }
+    m_muxThread = std::thread(&Renderer::muxThreadMain, this);
+    {
+        std::lock_guard lk(m_audioQMu);
+        m_audioQClosed = false;
+        m_audioWorkPending = false;
+    }
+    if (m_audioEnabled && m_audioCtx) {
+        m_audioThreadRunning.store(true, std::memory_order_release);
+        m_audioThread = std::thread(&Renderer::audioThreadMain, this);
+    } else {
+        m_audioThreadRunning.store(false, std::memory_order_release);
+    }
     m_encThread = std::thread(&Renderer::encodeThreadMain, this);
 
     skkbot2::log::info("[RENDER] Started -> {} ({}x{}@{}fps, {} Mbps, {}{}{})",
@@ -1964,17 +2008,6 @@ void Renderer::encodeThreadMain() {
             m_qCv.notify_one();
         }
         m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
-
-        if (m_audioEnabled) {
-            const double audioT0 = nowS();
-            audioEncodePending();
-            m_encAudioMs += (nowS() - audioT0) * 1e3;
-        }
-    }
-    if (m_audioEnabled) {
-        const double audioT0 = nowS();
-        audioEncodePending();
-        m_encAudioMs += (nowS() - audioT0) * 1e3;
     }
     if (mFmt) {
         flush();
@@ -1997,6 +2030,90 @@ void Renderer::encodeThreadMain() {
     freeEncoder();
     m_encRunning.store(false);
     m_qCv.notify_all();
+}
+
+void Renderer::audioThreadMain() {
+    while (true) {
+        {
+            std::unique_lock lk(m_audioQMu);
+            m_audioQCv.wait(lk, [this] {
+                return m_audioQClosed || m_audioWorkPending;
+            });
+            m_audioWorkPending = false;
+            if (m_audioQClosed) {
+                break;
+            }
+        }
+        const double audioT0 = nowS();
+        audioEncodePending();
+        m_encAudioMs += (nowS() - audioT0) * 1e3;
+    }
+    const double audioT0 = nowS();
+    audioEncodePending();
+    m_encAudioMs += (nowS() - audioT0) * 1e3;
+    flushAudio();
+    m_audioThreadRunning.store(false, std::memory_order_release);
+    m_audioQCv.notify_all();
+}
+
+void Renderer::enqueueMuxPacket(AVPacket*& pkt) {
+    if (!pkt) return;
+    AVPacket* next = nullptr;
+    {
+        std::unique_lock<std::mutex> lk(m_muxMu);
+        if (!m_muxPool.empty()) {
+            next = m_muxPool.back();
+            m_muxPool.pop_back();
+        }
+        m_muxCv.wait(lk, [this] {
+            return m_muxClosed || m_muxQueue.size() < kMaxMuxQueuePackets;
+        });
+        if (m_muxClosed) {
+            m_ff.av_packet_unref(pkt);
+            if (next) m_muxPool.push_back(next);
+            return;
+        }
+        m_muxQueue.push_back(pkt);
+    }
+    m_muxCv.notify_one();
+    pkt = next ? next : m_ff.av_packet_alloc();
+}
+
+void Renderer::muxThreadMain() {
+    size_t readIdx = 0;
+    std::vector<AVPacket*> batch;
+    while (true) {
+        batch.clear();
+        {
+            std::unique_lock<std::mutex> lk(m_muxMu);
+            m_muxCv.wait(lk, [this] {
+                return m_muxClosed || !m_muxQueue.empty();
+            });
+            if (m_muxQueue.empty() && m_muxClosed) {
+                break;
+            }
+            batch.swap(m_muxQueue);
+        }
+        m_muxCv.notify_all();
+        for (readIdx = 0; readIdx < batch.size(); ++readIdx) {
+            AVPacket* pkt = batch[readIdx];
+            if (!pkt) continue;
+            if (mFmt) {
+                int wret = m_ff.av_interleaved_write_frame(mFmt, pkt);
+                if (wret < 0) {
+                    skkbot2::log::error("[RENDER] mux write_frame: {}",
+                                        ffErrString(&m_ff, wret));
+                }
+            }
+            m_ff.av_packet_unref(pkt);
+        }
+        {
+            std::lock_guard<std::mutex> lk(m_muxMu);
+            for (AVPacket* pkt : batch) {
+                if (pkt) m_muxPool.push_back(pkt);
+            }
+        }
+    }
 }
 
 namespace {
@@ -2162,7 +2279,9 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                 : 1.0f;
         m_pendingFrame = true;
         mTrailerRemain -= 1.0 / mFps;
-        m_audioFadeOutRemain -= 1.0 / mFps;
+        m_audioFadeOutRemain.store(
+            m_audioFadeOutRemain.load(std::memory_order_relaxed) - 1.0 / mFps,
+            std::memory_order_relaxed);
         audioPump(m_audioAnchor + static_cast<double>(mLastPts) / mFps);
         logAvSync(pl);
         logPerfSnapshot(pl);
@@ -2239,7 +2358,6 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
 
     const int64_t frameIndex = mLastPts < 0 ? 0 : mLastPts + 1;
     if (frameIndex == 0) {
-        m_audioAccum.clear();
         AudioCapture::get().discardPending();
         m_audioAnchor = pl->m_gameState.m_levelTime;
         const bool pendingRestart = musicRestartPending();
@@ -2461,6 +2579,7 @@ void Renderer::noteStage(double seconds, Stage which) {
 
     const int idx = static_cast<int>(which);
     if (ms < kStallMs) return;
+    if (which == Stage::Frame && m_fastRender && ms < 1000.0) return;
     m_stageStallPending = true;
 
     if (which == Stage::Frame) {
@@ -2512,6 +2631,11 @@ void Renderer::stop() {
         m_qClosed = true;
     }
     m_qCv.notify_all();
+    {
+        std::lock_guard lk(m_audioQMu);
+        m_audioQClosed = true;
+    }
+    m_audioQCv.notify_all();
     if (m_encThread.joinable()) {
         std::unique_lock lk(m_qMu);
         const bool done = m_qCv.wait_for(

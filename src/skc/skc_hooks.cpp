@@ -452,7 +452,8 @@ class $modify(SkcPlayLayer, PlayLayer) {
         }
 
         if ((bot.isRecording() || bot.isPlaying()) && !stitch) {
-            const uint64_t pinned = kSkcLayerSeed;
+            const uint64_t pinned = bot.getMacro().rngSeed != 0
+                ? bot.getMacro().rngSeed : kSkcLayerSeed;
             const uint64_t oldPrimary = skk::captureTripleRng().primary;
             skk::restoreTripleRng({pinned, pinned});
             skkbot2::log::info(
@@ -474,12 +475,16 @@ class $modify(SkcPlayLayer, PlayLayer) {
             entrySec);
         resetSimulationTimingState();
         if (!stitch && (bot.isRecording() || bot.isPlaying())) {
+            m_gameState.m_totalTime = 0.0;
+            if (m_player1) m_player1->m_totalTime = 0.0;
+            if (m_player2) m_player2->m_totalTime = 0.0;
             forceLayerSeeds();
-            skk::advRandomReseed(skk::currentAttemptSeed());
+            const uint64_t attemptSeed = skk::currentAttemptSeed();
+            skk::advRandomReseed(attemptSeed);
             skkbot2::log::info(
                 "[SKC] layer seeds forced: m_randomSeed/m_replayRandSeed = "
                 "{:#x} after vanilla reset (skc_rng)",
-                kSkcLayerSeed);
+                attemptSeed);
         }
         bot.reapplySessionAccuracy();
         bot.resumeCaptureAfterReset();
@@ -511,6 +516,11 @@ class $modify(SkcPlayLayer, PlayLayer) {
         resetSimulationTimingState();
         PlayLayer::fullReset();
         resetSimulationTimingState();
+        if (bot.isRecording() || bot.isPlaying()) {
+            m_gameState.m_totalTime = 0.0;
+            if (m_player1) m_player1->m_totalTime = 0.0;
+            if (m_player2) m_player2->m_totalTime = 0.0;
+        }
         bot.reapplySessionAccuracy();
         bot.resumeCaptureAfterReset();
         sanitizeSeamQueueAfterReset(this, "fullReset");
@@ -532,6 +542,9 @@ class $modify(SkcPlayLayer, PlayLayer) {
         PlayLayer::resetLevelFromStart();
         resetSimulationTimingState();
         if (bot.isRecording() || bot.isPlaying()) {
+            m_gameState.m_totalTime = 0.0;
+            if (m_player1) m_player1->m_totalTime = 0.0;
+            if (m_player2) m_player2->m_totalTime = 0.0;
             forceLayerSeeds();
             skk::advRandomReseed(skk::currentAttemptSeed());
         }

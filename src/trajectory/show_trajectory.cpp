@@ -543,11 +543,14 @@ struct SimScope {
     SimScope& operator=(SimScope const&) = delete;
 };
 
+void syncSimHooks(bool on);
+
 void runSimulation(PlayLayer* layer) {
     if (!g_drawNode) return;
 
     auto* engine = ReplayEngine::get();
     bool const enabled = engine ? engine->showTrajectory : g_settings.enabled;
+    skk::trajectory::syncSimHooks(enabled);
     bool const suppressed = !enabled
         || !layer
         || skkbot2::render::Renderer::get().isRecording()
@@ -638,6 +641,32 @@ void reset() {
     g_dtStepValid = false;
 }
 
+static std::vector<geode::Hook*> s_simHooks;
+static int s_simHooksState = -1;
+
+void registerSimHooks(auto& self, std::initializer_list<std::string_view> keepEnabled = {}) {
+    for (auto& [name, h] : self.m_hooks) {
+        if (!h) continue;
+        bool keep = false;
+        for (auto k : keepEnabled) {
+            if (name == k) { keep = true; break; }
+        }
+        if (keep) continue;
+        h->setAutoEnable(false);
+        s_simHooks.push_back(h.get());
+    }
+}
+
+void syncSimHooks(bool on) {
+    if (s_simHooksState == static_cast<int>(on)) return;
+    s_simHooksState = static_cast<int>(on);
+    for (auto* h : s_simHooks) {
+        if (!h) continue;
+        if (on && !h->isEnabled()) (void)h->enable();
+        else if (!on && h->isEnabled()) (void)h->disable();
+    }
+}
+
 }
 
 
@@ -650,6 +679,7 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
 
     static void onModify(auto& self) {
         (void) self.setHookPriority("PlayLayer::destroyPlayer", -50);
+        skk::trajectory::registerSimHooks(self, {"PlayLayer::init", "PlayLayer::resetLevel"});
     }
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -685,6 +715,10 @@ class $modify(SkkTrajectoryPlayLayer, PlayLayer) {
 };
 
 class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
+    static void onModify(auto& self) {
+        skk::trajectory::registerSimHooks(self, {"GJBaseGameLayer::collisionCheckObjects"});
+    }
+
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
         if (skk::trajectory::g_simulating) return false;
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
@@ -780,6 +814,10 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
 };
 
 class $modify(SkkTrajectoryPlayerObject, PlayerObject) {
+    static void onModify(auto& self) {
+        skk::trajectory::registerSimHooks(self, {"PlayerObject::update"});
+    }
+
     void update(float dt) {
         PlayerObject::update(dt);
 
@@ -826,6 +864,10 @@ class $modify(SkkTrajectoryPlayerObject, PlayerObject) {
 };
 
 class $modify(SkkTrajectoryEffectGameObject, EffectGameObject) {
+    static void onModify(auto& self) {
+        skk::trajectory::registerSimHooks(self);
+    }
+
     void triggerObject(GJBaseGameLayer* layer, int uniqueID, std::vector<int> const* remapKeys) {
         if (skk::trajectory::g_simulating) return;
         EffectGameObject::triggerObject(layer, uniqueID, remapKeys);
@@ -833,6 +875,10 @@ class $modify(SkkTrajectoryEffectGameObject, EffectGameObject) {
 };
 
 class $modify(SkkTrajectoryGameObject, GameObject) {
+    static void onModify(auto& self) {
+        skk::trajectory::registerSimHooks(self);
+    }
+
     void playShineEffect() {
         if (skk::trajectory::g_simulating) return;
         GameObject::playShineEffect();
@@ -840,6 +886,10 @@ class $modify(SkkTrajectoryGameObject, GameObject) {
 };
 
 class $modify(SkkTrajectoryHardStreak, HardStreak) {
+    static void onModify(auto& self) {
+        skk::trajectory::registerSimHooks(self);
+    }
+
     void addPoint(cocos2d::CCPoint point) {
         if (skk::trajectory::g_simulating) return;
         HardStreak::addPoint(point);
