@@ -7,6 +7,7 @@
 
 #include "logger/logger.hpp"
 #include "version_offsets.hpp"
+#include "core/memory_patch.hpp"
 
 #ifdef GEODE_IS_WINDOWS
 #include <Windows.h>
@@ -15,6 +16,13 @@ using namespace geode::prelude;
 
 namespace skk {
 namespace {
+struct RawCodePatch {
+    uintptr_t addr = 0;
+    std::vector<uint8_t> original;
+    std::vector<uint8_t> patched;
+    bool installed = false;
+};
+static RawCodePatch g_collisionBoundsPatch;
 
 constexpr size_t kPatchSize = 0x53;
 
@@ -119,16 +127,29 @@ bool installCollisionBoundsOpt() {
 
     const uintptr_t notTouching = readRipTarget(site + 16);
     const auto bytes = buildBoundsPatch(site, notTouching);
-    auto patched = Mod::get()->patch(reinterpret_cast<void*>(site),
-                                     geode::ByteVector(bytes.begin(), bytes.end()));
-    if (!patched) {
-        skkbot2::log::warn("[PHYS] collision_bounds: не удалось применить патч: {}", patched.unwrapErr());
+    g_collisionBoundsPatch.addr = site;
+    g_collisionBoundsPatch.original.resize(bytes.size());
+    std::memcpy(g_collisionBoundsPatch.original.data(), reinterpret_cast<void*>(site), bytes.size());
+    g_collisionBoundsPatch.patched.assign(bytes.begin(), bytes.end());
+    if (!skk::mem::patchBytes(site, bytes.data(), bytes.size())) {
+        skkbot2::log::warn("[PHYS] collision_bounds: raw byte patch failed (VirtualProtect/memcpy)");
+        g_collisionBoundsPatch.original.clear();
+        g_collisionBoundsPatch.patched.clear();
         return false;
     }
+    g_collisionBoundsPatch.installed = true;
     skkbot2::log::info("[PHYS] collision_bounds inline patch enabled (site=+0x{:X} -> +0x{:X})",
                        site - reinterpret_cast<uintptr_t>(gdBase),
                        notTouching - reinterpret_cast<uintptr_t>(gdBase));
     return true;
+}
+
+void restoreCollisionBoundsOpt() {
+    if (!g_collisionBoundsPatch.installed) return;
+    (void)skk::mem::patchBytes(g_collisionBoundsPatch.addr,
+                               g_collisionBoundsPatch.original.data(),
+                               g_collisionBoundsPatch.original.size());
+    g_collisionBoundsPatch.installed = false;
 }
 
 }
@@ -136,5 +157,6 @@ bool installCollisionBoundsOpt() {
 #else
 namespace skk {
 bool installCollisionBoundsOpt() { return false; }
+void restoreCollisionBoundsOpt() {}
 }
 #endif

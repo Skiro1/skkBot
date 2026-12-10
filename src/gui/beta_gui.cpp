@@ -10,6 +10,7 @@
 #include "core/frame_stepper.hpp"
 #include "core/paths.hpp"
 #include "hacks/music_speed.hpp"
+#include "hacks/visual_assists.hpp"
 #include "logger/logger.hpp"
 #include "render/renderer.hpp"
 #include "render/ffdownloader.hpp"
@@ -2249,14 +2250,10 @@ void drawPagePlaceholder(ImDrawList* draw, ImVec2 min, ImVec2 max, const char* n
 float drawWaveTrailSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
                            float bottom, float k, float openT) {
     auto* engine = ReplayEngine::get();
-    State& st = state();
+    (void)bottom;
     ImFont* mf = mono();
     const float kt = uiTextScale();
 
-    if (sectionHeading(draw, gridTL, width, top, "VISUAL", st.waveTrailOpen,
-                       nullptr, k, 1.0f, "assist_wavetrail")) {
-        st.waveTrailOpen = !st.waveTrailOpen;
-    }
     const float rowH = 40.0f * k;
     const float toggleW = 44.0f * k;
     const float toggleH = 24.0f * k;
@@ -2270,97 +2267,215 @@ float drawWaveTrailSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const ImU32 capOn = theme::rgbText(222, 228, 242);
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
-    const bool on = engine && engine->waveTrailFix;
+    const bool wtOn = engine && engine->waveTrailFix;
+    const bool noDeath = engine && engine->noDeathEffect;
+    const bool noMirror = engine && engine->noMirror;
+    const bool noRespawn = engine && engine->noRespawnFlash;
+    const bool noShaders = engine && engine->noShaders;
 
-    const float y = top + 27.0f * k;
+    const float y = top;
 
-    const float rowsT = anim01(ImGui::GetID("##wt_rows"), on ? 1.0f : 0.0f, 11.0f);
+    const float rowsT = anim01(ImGui::GetID("##wt_rows"), wtOn ? 1.0f : 0.0f, 11.0f);
     const float subRowsH = (rowH + gap) * 4.0f;
-    const float wtSeen = openT * (rowH + rowsT * subRowsH);
-    if (openT <= 0.001f || wtSeen <= 0.001f) return 27.0f * k;
+    const float wtSubSeen = rowsT * subRowsH;
+    const float totalH = rowH + (rowH + gap) * 7.0f + wtSubSeen;
+    const float seen = openT * totalH;
+    if (openT <= 0.001f || seen <= 0.001f) return kSectionGap * k;
     draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
-                       ImVec2(gridTL.x + width + 12.0f * k, y + wtSeen + 12.0f * k), true);
-    const float seen = wtSeen;
-    const bool row1L = seen >= rowH * 0.85f;
-    auto rowNL = [seen, rowH, gap](int n) -> bool {
-        return seen >= (rowH + gap * static_cast<float>(n)) * 0.85f;
-    };
+                       ImVec2(gridTL.x + width + 12.0f * k, y + seen + 12.0f * k), true);
 
+    auto rowLAt = [&](float ry, float rowHLocal) -> bool {
+        return (ry - y + rowHLocal * 0.85f) <= seen;
+    };
     auto caption = [&](float ry, const char* text, bool active) {
         const ImVec2 tPos(gridTL.x, ry + (rowH - textH) * 0.5f);
         drawGradientText(draw, df, titleSize, tPos, text,
                          active ? capOn : capOff, active ? theme::rgbText(240, 245, 255) : capOff);
     };
 
-    drawRowStrip(draw, "##wt_hl_master", on, gridTL.x, gridTL.x + width, y, k,
-                 true, true);
+    const float yHideAttempts = y;
+    const float yHidePlaytest = yHideAttempts + (rowH + gap);
+    const float yHideComplete = yHidePlaytest + (rowH + gap);
+    const float yNoDeath = yHideComplete + (rowH + gap);
+    const float yNoMirror = yNoDeath + (rowH + gap);
+    const float yNoRespawn = yNoMirror + (rowH + gap);
+    const float yNoShaders = yNoRespawn + (rowH + gap);
+    const float yWtf = yNoShaders + (rowH + gap);
+    const float ySub = yWtf + rowH + gap;
 
     {
-        caption(y, "Wave Trail Fix", on);
-        const ImVec2 tog(gridTL.x + width - toggleW, y + (rowH - toggleH) * 0.5f);
-        if (toggleAt("##wt_master", tog, on, row1L)) {
-            engine->waveTrailFix = !on;
+        auto* gmSync = GameManager::get();
+        const bool hideAttemptsSync = gmSync ? gmSync->getGameVariable("0135") : (engine && engine->hideAttempts);
+        const bool hidePlaytestSync = gmSync ? gmSync->getGameVariable("0174") : (engine && engine->hidePlaytestText);
+        if (engine) {
+            engine->hideAttempts = hideAttemptsSync;
+            engine->hidePlaytestText = hidePlaytestSync;
+        }
+        const bool wtfExpanded = (wtSubSeen > 0.5f);
+        float tops[8] = { yHideAttempts, yHidePlaytest, yHideComplete, yNoDeath, yNoMirror, yNoRespawn, yNoShaders, yWtf };
+        float ho[8] = {0,0,0,0,0,0,0,0}; float ac[8] = {0,0,0,0,0,0,0,0};
+        ho[0] = rowChannels("##vis_hl_hideatt",    hideAttemptsSync, gridTL.x, gridTL.x + width, yHideAttempts, k, ac[0]);
+        ho[1] = rowChannels("##vis_hl_hideplay",   hidePlaytestSync, gridTL.x, gridTL.x + width, yHidePlaytest, k, ac[1]);
+        ho[2] = rowChannels("##vis_hl_hidecomp",   engine && engine->hideComplete,    gridTL.x, gridTL.x + width, yHideComplete, k, ac[2]);
+        ho[3] = rowChannels("##vis_hl_nodeath",    noDeath,  gridTL.x, gridTL.x + width, yNoDeath,   k, ac[3]);
+        ho[4] = rowChannels("##vis_hl_nomirror",   noMirror, gridTL.x, gridTL.x + width, yNoMirror,  k, ac[4]);
+        ho[5] = rowChannels("##vis_hl_noresp",     noRespawn,gridTL.x, gridTL.x + width, yNoRespawn, k, ac[5]);
+        ho[6] = rowChannels("##vis_hl_nosh",       noShaders,gridTL.x, gridTL.x + width, yNoShaders, k, ac[6]);
+        ho[7] = rowChannels("##vis_hl_wtf",        wtOn,     gridTL.x, gridTL.x + width, yWtf,       k, ac[7]);
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, ac, 8, true, !wtfExpanded);
+    }
+
+    {
+        auto* gm = GameManager::get();
+        bool hideAttempts = gm ? gm->getGameVariable("0135") : (engine && engine->hideAttempts);
+        if (engine) engine->hideAttempts = hideAttempts;
+        caption(yHideAttempts, "Hide Attempts", hideAttempts);
+        const ImVec2 tog(gridTL.x + width - toggleW, yHideAttempts + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_hideattempts", tog, hideAttempts, rowLAt(yHideAttempts, rowH))) {
+            hideAttempts = !hideAttempts;
+            if (engine) engine->hideAttempts = hideAttempts;
+            skk::visual::applyHideAttempts(hideAttempts);
+            Mod::get()->setSavedValue("gui_hide_attempts", hideAttempts);
+        }
+    }
+
+    {
+        auto* gm = GameManager::get();
+        bool hidePlaytest = gm ? gm->getGameVariable("0174") : (engine && engine->hidePlaytestText);
+        if (engine) engine->hidePlaytestText = hidePlaytest;
+        caption(yHidePlaytest, "Hide Playtest Text", hidePlaytest);
+        const ImVec2 tog(gridTL.x + width - toggleW, yHidePlaytest + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_hideplaytest", tog, hidePlaytest, rowLAt(yHidePlaytest, rowH))) {
+            hidePlaytest = !hidePlaytest;
+            if (engine) engine->hidePlaytestText = hidePlaytest;
+            skk::visual::applyHidePlaytestText(hidePlaytest);
+            Mod::get()->setSavedValue("gui_hide_playtest_text", hidePlaytest);
+        }
+    }
+
+    {
+        caption(yHideComplete, "Hide Complete", engine && engine->hideComplete);
+        const ImVec2 tog(gridTL.x + width - toggleW, yHideComplete + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_hidecomplete", tog, engine && engine->hideComplete, rowLAt(yHideComplete, rowH))) {
+            engine->hideComplete = !engine->hideComplete;
+            Mod::get()->setSavedValue("gui_hide_complete", engine->hideComplete);
+            skk::visual::syncHooks();
+        }
+    }
+
+    {
+        caption(yNoDeath, "No Death Effect", noDeath);
+        const ImVec2 tog(gridTL.x + width - toggleW, yNoDeath + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_nodeath", tog, noDeath, rowLAt(yNoDeath, rowH))) {
+            engine->noDeathEffect = !noDeath;
+            Mod::get()->setSavedValue("gui_no_death_effect", engine->noDeathEffect);
+            skk::visual::syncHooks();
+        }
+    }
+
+    {
+        caption(yNoMirror, "No Mirror", noMirror);
+        const ImVec2 tog(gridTL.x + width - toggleW, yNoMirror + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_nomirror", tog, noMirror, rowLAt(yNoMirror, rowH))) {
+            engine->noMirror = !noMirror;
+            Mod::get()->setSavedValue("gui_no_mirror", engine->noMirror);
+            skk::visual::syncHooks();
+        }
+    }
+
+    {
+        caption(yNoRespawn, "No Respawn Flash", noRespawn);
+        const ImVec2 tog(gridTL.x + width - toggleW, yNoRespawn + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_norespawn", tog, noRespawn, rowLAt(yNoRespawn, rowH))) {
+            engine->noRespawnFlash = !noRespawn;
+            Mod::get()->setSavedValue("gui_no_respawn_flash", engine->noRespawnFlash);
+            skk::visual::syncHooks();
+        }
+    }
+
+    {
+        caption(yNoShaders, "No Shaders", noShaders);
+        const ImVec2 tog(gridTL.x + width - toggleW, yNoShaders + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##vis_noshaders", tog, noShaders, rowLAt(yNoShaders, rowH))) {
+            engine->noShaders = !noShaders;
+            Mod::get()->setSavedValue("gui_no_shaders", engine->noShaders);
+            skk::visual::syncHooks();
+        }
+    }
+
+    {
+        caption(yWtf, "Wave Trail Fix", wtOn);
+        const ImVec2 tog(gridTL.x + width - toggleW, yWtf + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##wt_master", tog, wtOn, rowLAt(yWtf, rowH))) {
+            engine->waveTrailFix = !wtOn;
             Mod::get()->setSavedValue("gui_wavetrail", engine->waveTrailFix);
             skkbot2::Logger::get().info("skkBot2: wave trail fix -> {}",
                                         engine->waveTrailFix ? "on" : "off");
         }
     }
 
-    {
-        const float ry = y + rowH + gap;
-        const bool subOn = on && engine->waveTrailDragFix;
-        caption(ry, "Drag Fix", subOn);
-        const ImVec2 tog(gridTL.x + width - toggleW, ry + (rowH - toggleH) * 0.5f);
-        if (toggleAt("##wt_drag", tog, engine->waveTrailDragFix, on && rowNL(1))) {
-            engine->waveTrailDragFix = !engine->waveTrailDragFix;
-            Mod::get()->setSavedValue("gui_wavetrail_drag", engine->waveTrailDragFix);
-        }
-    }
 
-    {
-        const float ry = y + (rowH + gap) * 2.0f;
-        const bool subOn = on && engine->waveTrailDrawFix;
-        caption(ry, "Draw Fix", subOn);
-        const ImVec2 tog(gridTL.x + width - toggleW, ry + (rowH - toggleH) * 0.5f);
-        if (toggleAt("##wt_draw", tog, engine->waveTrailDrawFix, on && rowNL(2))) {
-            engine->waveTrailDrawFix = !engine->waveTrailDrawFix;
-            Mod::get()->setSavedValue("gui_wavetrail_draw", engine->waveTrailDrawFix);
-        }
-    }
 
-    {
-        const float ry = y + (rowH + gap) * 3.0f;
-        caption(ry, "Opacity", on);
-        const float fx = gridTL.x + width - fieldW;
-        const float fy = ry + (rowH - 34.0f * k) * 0.5f;
-        float pct = engine ? engine->waveTrailOpacity * 100.0f : 100.0f;
-        if (numberField(mf, "##wt_opacity", ImVec2(fx, fy), fieldW, pct, 0.0f, 100.0f,
-                        "%", "%.0f", on && rowNL(3), 1.0f)) {
-            if (engine) {
-                engine->waveTrailOpacity = std::clamp(pct, 0.0f, 100.0f) * 0.01f;
-                Mod::get()->setSavedValue("gui_wavetrail_opacity", engine->waveTrailOpacity);
+    if (wtSubSeen > 0.5f) {
+        draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, ySub - 4.0f * k),
+                           ImVec2(gridTL.x + width + 12.0f * k, ySub + wtSubSeen + 4.0f * k), true);
+        const float yDrag = ySub;
+        const float yDraw = ySub + (rowH + gap);
+        const float yOp = ySub + (rowH + gap) * 2.0f;
+        const float yOut = ySub + (rowH + gap) * 3.0f;
+        {
+            const float ry = yDrag;
+            const bool subOn = wtOn && engine->waveTrailDragFix;
+            caption(ry, "Drag Fix", subOn);
+            const ImVec2 tog(gridTL.x + width - toggleW, ry + (rowH - toggleH) * 0.5f);
+            if (toggleAt("##wt_drag", tog, engine->waveTrailDragFix, wtOn && rowLAt(ry, rowH))) {
+                engine->waveTrailDragFix = !engine->waveTrailDragFix;
+                Mod::get()->setSavedValue("gui_wavetrail_drag", engine->waveTrailDragFix);
             }
         }
-    }
-
-    {
-        const float ry = y + (rowH + gap) * 4.0f;
-        caption(ry, "Outline", on);
-        const float fx = gridTL.x + width - fieldW;
-        const float fy = ry + (rowH - 34.0f * k) * 0.5f;
-        float pct = engine ? engine->waveTrailOutlineOpacity * 100.0f : 65.0f;
-        if (numberField(mf, "##wt_outline", ImVec2(fx, fy), fieldW, pct, 0.0f, 100.0f,
-                        "%", "%.0f", on && rowNL(4), 1.0f)) {
-            if (engine) {
-                engine->waveTrailOutlineOpacity = std::clamp(pct, 0.0f, 100.0f) * 0.01f;
-                Mod::get()->setSavedValue("gui_wavetrail_outline_opacity",
-                                          engine->waveTrailOutlineOpacity);
+        {
+            const float ry = yDraw;
+            const bool subOn = wtOn && engine->waveTrailDrawFix;
+            caption(ry, "Draw Fix", subOn);
+            const ImVec2 tog(gridTL.x + width - toggleW, ry + (rowH - toggleH) * 0.5f);
+            if (toggleAt("##wt_draw", tog, engine->waveTrailDrawFix, wtOn && rowLAt(ry, rowH))) {
+                engine->waveTrailDrawFix = !engine->waveTrailDrawFix;
+                Mod::get()->setSavedValue("gui_wavetrail_draw", engine->waveTrailDrawFix);
             }
         }
+        {
+            const float ry = yOp;
+            caption(ry, "Opacity", wtOn);
+            const float fx = gridTL.x + width - fieldW;
+            const float fy = ry + (rowH - 34.0f * k) * 0.5f;
+            float pct = engine ? engine->waveTrailOpacity * 100.0f : 100.0f;
+            if (numberField(mf, "##wt_opacity", ImVec2(fx, fy), fieldW, pct, 0.0f, 100.0f,
+                            "%", "%.0f", wtOn && rowLAt(ry, rowH), 1.0f)) {
+                if (engine) {
+                    engine->waveTrailOpacity = std::clamp(pct, 0.0f, 100.0f) * 0.01f;
+                    Mod::get()->setSavedValue("gui_wavetrail_opacity", engine->waveTrailOpacity);
+                }
+            }
+        }
+        {
+            const float ry = yOut;
+            caption(ry, "Outline", wtOn);
+            const float fx = gridTL.x + width - fieldW;
+            const float fy = ry + (rowH - 34.0f * k) * 0.5f;
+            float pct = engine ? engine->waveTrailOutlineOpacity * 100.0f : 100.0f;
+            if (numberField(mf, "##wt_outline", ImVec2(fx, fy), fieldW, pct, 0.0f, 100.0f,
+                            "%", "%.0f", wtOn && rowLAt(ry, rowH), 1.0f)) {
+                if (engine) {
+                    engine->waveTrailOutlineOpacity = std::clamp(pct, 0.0f, 100.0f) * 0.01f;
+                    Mod::get()->setSavedValue("gui_wavetrail_outline_opacity", engine->waveTrailOutlineOpacity);
+                }
+            }
+        }
+        draw->PopClipRect();
     }
 
     draw->PopClipRect();
-    return 27.0f * k + seen + openT * 5.0f * k;
+    return seen + openT * 5.0f * k + kSectionGap * k;
 }
 
 float drawMacroBotSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
@@ -4488,7 +4603,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
     switch (state().tab) {
         case Tab::Record: head = "RECORD & PLAY"; open = &state().recordOpen; break;
         case Tab::Assist:
-            drawPageHeading = false;
+            head = "VISUAL";
+            open = &state().waveTrailOpen;
             break;
         case Tab::Render: head = "VIDEO"; open = &state().renderOpen; break;
         case Tab::Settings: drawPageHeading = false; break;
@@ -4661,7 +4777,7 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
 
     if (state().tab == Tab::Assist) {
         const float left = min.x + kBodyPadX * k;
-        const float viewTop = y;
+        const float viewTop = y + 27.0f * k;
         const float viewBot = max.y - kBodyPadBottom * k;
         const float wtT = anim01(ImGui::GetID("##beta_wavetrail_open"),
                                  state().waveTrailOpen ? 1.0f : 0.0f, 11.0f);

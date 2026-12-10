@@ -43,7 +43,8 @@ that replaces the cocos frontend of the old skkBot.
   custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG),
   and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
-  Wave Trail Fix (draw + drag fixes), and **Frame Window Counter** (subframe/NaN GD & default bands,
+  Wave Trail Fix (draw + drag fixes), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
+  and **Frame Window Counter** (subframe/NaN GD & default bands,
   in-world jump markers, dynamic ms/Hz timing HUD with auto-fade, and per-frame SFX 0f–6f
   with independent volume and video render audio capture)
 - **Logging system** (None/Error/Warn/Info/All): Geode console + optional file logging,

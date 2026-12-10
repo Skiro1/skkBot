@@ -655,6 +655,10 @@ bool Renderer::startEncoder(const std::string& outPath) {
                 m_ff.av_dict_set(&opts, "multipass", "disabled", 0);
                 m_ff.av_dict_set(&opts, "spatial-aq", "0", 0);
                 m_ff.av_dict_set(&opts, "temporal-aq", "0", 0);
+                m_ff.av_dict_set(&opts, "b_ref_mode", "disabled", 0);
+                const bool isHevc = m_encoderSel.find("hevc") != std::string::npos
+                                 || m_encoderSel.find("265") != std::string::npos;
+                if (isHevc) m_ff.av_dict_set(&opts, "tier", "high", 0);
             }
             clearLastFfLogMsg();
             ret = m_ff.avcodec_open2(mCtx, mCodec, &opts);
@@ -1768,6 +1772,7 @@ if (pl->m_musicPrepared) {
         return false;
     }
 
+
     {
         diagViewState("begin", 100);
         skkbot2::log::info("[RENDER] capture targets {}x{} (view armed "
@@ -1917,7 +1922,7 @@ bool Renderer::ringFull() {
 void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
 #ifdef GEODE_IS_WINDOWS
     if (m_usingCudaZeroCopy) {
-        const bool texDirect = m_usingCudaTextureDirect && frame.cudaTextureDirect;
+        const bool texDirect = m_usingCudaZeroCopy && m_usingCudaTextureDirect && frame.cudaTextureDirect;
         if (frame.slot >= 0 || texDirect) {
             std::lock_guard lk(m_qMu);
             AVFrame* hwFrame = mCudaFrames[m_wr];
@@ -1965,8 +1970,15 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
                 skkbot2::log::warn("[RENDER] hwframe_get_buffer failed: {}", r);
             }
         }
+        if (frame.slot < 0 && !frame.data) {
+            return;
+        }
     }
 #endif
+    if (!frame.data) {
+        if (frame.slot >= 0) mCapture.releaseSlot(frame.slot);
+        return;
+    }
     {
         std::lock_guard lk(m_qMu);
         m_ring[m_wr] = RingEntry{frame.data, frame.slot, frame.preCopied, nullptr};
@@ -2625,6 +2637,7 @@ void Renderer::stop() {
     }
     mRecording.store(false);
     disarmMusicRestart();
+
 
     {
         std::lock_guard lk(m_qMu);

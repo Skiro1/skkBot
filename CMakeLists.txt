@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 3.25)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -51,6 +51,7 @@ set(SKKBOT2_SOURCES
     src/hacks/physicsbypass.cpp
     src/hacks/render_hooks.cpp
     src/hacks/wave_trail_fix.cpp
+    src/hacks/visual_assists.cpp
     src/hacks/hitboxes.cpp
     src/hacks/practice_music_sync.cpp
     src/hacks/music_speed.cpp

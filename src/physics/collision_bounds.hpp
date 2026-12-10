@@ -3,5 +3,6 @@
 namespace skk {
 
 bool installCollisionBoundsOpt();
+void restoreCollisionBoundsOpt();
 
 }

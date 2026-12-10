@@ -1,3 +1,14 @@
+# v0.1.74 (2026-12-11)
+VISUAL assists toggles (Hide/No) and ASSIST layout fixes.
+
+## Improvements
+- **VISUAL section (ASSIST)**: added visual toggles above Wave Trail Fix: **Hide Attempts**, **Hide Playtest Text**, **Hide Complete**, **No Death Effect**, **No Mirror**, **No Respawn Flash**, **No Shaders** (all off by default).
+- **GD settings sync**: **Hide Attempts** and **Hide Playtest Text** are synchronized with GD settings (HideAttemptsNormal / HidePlaytestText) both ways (changing in GD or in skkBot2 menu updates the other).
+
+## Fixes
+- **ASSIST layout**: fixed VISUAL row overlap/ordering and made the **VISUAL** heading pinned at the top while scrolling (same behavior as **VIDEO** in RENDER).
+
+---
 # v0.1.73 (2026-12-08)
 GUI Beta UI layout and foreign-macro import timing fix.
 

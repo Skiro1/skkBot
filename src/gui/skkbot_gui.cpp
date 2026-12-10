@@ -157,6 +157,13 @@ void Gui::init() {
     engine->waveTrailOpacity = std::clamp(mod->getSavedValue<float>("gui_wavetrail_opacity", 1.0f), 0.0f, 1.0f);
     engine->waveTrailOutlineOpacity = std::clamp(mod->getSavedValue<float>("gui_wavetrail_outline_opacity", 0.65f), 0.0f, 1.0f);
     engine->waveTrailEditor = mod->getSavedValue<bool>("gui_wavetrail_editor", true);
+    engine->hideAttempts = mod->getSavedValue<bool>("gui_hide_attempts", false);
+    engine->hidePlaytestText = mod->getSavedValue<bool>("gui_hide_playtest_text", false);
+    engine->hideComplete = mod->getSavedValue<bool>("gui_hide_complete", false);
+    engine->noDeathEffect = mod->getSavedValue<bool>("gui_no_death_effect", false);
+    engine->noMirror = mod->getSavedValue<bool>("gui_no_mirror", false);
+    engine->noRespawnFlash = mod->getSavedValue<bool>("gui_no_respawn_flash", false);
+    engine->noShaders = mod->getSavedValue<bool>("gui_no_shaders", false);
     int acc = mod->getSavedValue<int>("gui_accuracy", 0);
     AccuracyMode accMode = sanitizeAccuracyMode(acc);
     engine->selectedAccuracyMode = accMode;
@@ -223,6 +230,13 @@ void Gui::saveSettings() {
     mod->setSavedValue("gui_wavetrail_opacity", engine->waveTrailOpacity);
     mod->setSavedValue("gui_wavetrail_outline_opacity", engine->waveTrailOutlineOpacity);
     mod->setSavedValue("gui_wavetrail_editor", engine->waveTrailEditor);
+    mod->setSavedValue("gui_hide_attempts", engine->hideAttempts);
+    mod->setSavedValue("gui_hide_playtest_text", engine->hidePlaytestText);
+    mod->setSavedValue("gui_hide_complete", engine->hideComplete);
+    mod->setSavedValue("gui_no_death_effect", engine->noDeathEffect);
+    mod->setSavedValue("gui_no_mirror", engine->noMirror);
+    mod->setSavedValue("gui_no_respawn_flash", engine->noRespawnFlash);
+    mod->setSavedValue("gui_no_shaders", engine->noShaders);
     mod->setSavedValue("gui_accuracy",
                        static_cast<int>(sanitizeAccuracyMode(
                            static_cast<int>(engine->selectedAccuracyMode))));

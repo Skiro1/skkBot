@@ -7,6 +7,7 @@
 #include "core/step_trace.hpp"
 #include "core/step_profiler.hpp"
 #include "version_offsets.hpp"
+#include "core/memory_patch.hpp"
 #include "gui/skkbot_gui.hpp"
 #include "hacks/autoclicker.hpp"
 #include "hacks/physicsbypass.hpp"
@@ -53,7 +54,14 @@ namespace {
     using ExpectedTicksType = uint32_t;
 
     static ExpectedTicksType g_expectedTicks = 0;
-    static geode::Patch* g_expectedTicksPatch = nullptr;
+    struct RawPatch {
+        uintptr_t addr = 0;
+        std::vector<uint8_t> original;
+        std::vector<uint8_t> patched;
+        bool installed = false;
+        bool enabled = false;
+    };
+    static RawPatch g_expectedTicksPatch;
     static bool g_expectedTicksPatchAttempted = false;
     static double g_warpPerStepUntilLT = -1.0;
     static constexpr double kWarpPerStepWindowSec = 0.5;
@@ -148,7 +156,7 @@ namespace {
 
     static bool ensureExpectedTicksPatch() {
         if (g_expectedTicksPatchAttempted) {
-            return g_expectedTicksPatch != nullptr;
+            return g_expectedTicksPatch.installed;
         }
 
         g_expectedTicksPatchAttempted = true;
@@ -168,13 +176,17 @@ namespace {
 
         uintptr_t patchAddress = *match + 6;
         auto patchBytes = buildExpectedTicksPatch(patchAddress);
-        auto result = Mod::get()->patch(reinterpret_cast<void*>(patchAddress), patchBytes);
-        if (!result) {
-            skkbot2::log::error("TPS bypass could not install the expected-ticks patch: {}", result.unwrapErr());
+        g_expectedTicksPatch.addr = patchAddress;
+        g_expectedTicksPatch.original.resize(patchBytes.size());
+        std::memcpy(g_expectedTicksPatch.original.data(), reinterpret_cast<void*>(patchAddress), patchBytes.size());
+        g_expectedTicksPatch.patched = patchBytes;
+        if (!skk::mem::patchBytes(patchAddress, patchBytes.data(), patchBytes.size())) {
+            skkbot2::log::error("TPS bypass could not install the expected-ticks patch (raw byte patch failed)");
             return false;
         }
 
-        g_expectedTicksPatch = result.unwrap();
+        g_expectedTicksPatch.installed = true;
+        g_expectedTicksPatch.enabled = true;
         skkbot2::log::debug("Installed the TPS bypass patch at module offset 0x{:X}", patchAddress - reinterpret_cast<uintptr_t>(base));
         return true;
     }
@@ -229,7 +241,7 @@ namespace {
 
     static bool ensureExpectedTicksPatch() {
         if (g_expectedTicksPatchAttempted) {
-            return g_expectedTicksPatch != nullptr;
+            return g_expectedTicksPatch.installed;
         }
 
         g_expectedTicksPatchAttempted = true;
@@ -252,13 +264,17 @@ namespace {
 
         uintptr_t patchAddress = reinterpret_cast<uintptr_t>(base) + *match;
         auto patchBytes = buildExpectedTicksPatch();
-        auto result = Mod::get()->patch(reinterpret_cast<void*>(patchAddress), patchBytes);
-        if (!result) {
-            skkbot2::log::error("TPS bypass could not install the expected-ticks patch: {}", result.unwrapErr());
+        g_expectedTicksPatch.addr = patchAddress;
+        g_expectedTicksPatch.original.resize(patchBytes.size());
+        std::memcpy(g_expectedTicksPatch.original.data(), reinterpret_cast<void*>(patchAddress), patchBytes.size());
+        g_expectedTicksPatch.patched = patchBytes;
+        if (!skk::mem::patchBytes(patchAddress, patchBytes.data(), patchBytes.size())) {
+            skkbot2::log::error("TPS bypass could not install the expected-ticks patch (raw byte patch failed)");
             return false;
         }
 
-        g_expectedTicksPatch = result.unwrap();
+        g_expectedTicksPatch.installed = true;
+        g_expectedTicksPatch.enabled = true;
         skkbot2::log::debug("Installed the TPS bypass patch at module offset 0x{:X}", patchAddress - reinterpret_cast<uintptr_t>(base));
         return true;
     }
@@ -269,22 +285,21 @@ namespace {
             return false;
         }
 
-        if (!g_expectedTicksPatch) {
+        if (!g_expectedTicksPatch.installed) {
             return !enabled;
         }
 
-        if (g_expectedTicksPatch->isEnabled() == enabled) {
+        if (g_expectedTicksPatch.enabled == enabled) {
             return true;
         }
 
-        auto result = enabled
-            ? g_expectedTicksPatch->enable()
-            : g_expectedTicksPatch->disable();
-        if (!result) {
-            skkbot2::log::error("TPS bypass could not {} the expected-ticks patch: {}",
-                enabled ? "enable" : "disable", result.unwrapErr());
+        const auto& bytes = enabled ? g_expectedTicksPatch.patched : g_expectedTicksPatch.original;
+        if (!skk::mem::patchBytes(g_expectedTicksPatch.addr, bytes.data(), bytes.size())) {
+            skkbot2::log::error("TPS bypass could not {} the expected-ticks patch (raw byte patch failed)",
+                enabled ? "enable" : "disable");
             return false;
         }
+        g_expectedTicksPatch.enabled = enabled;
         skkbot2::log::info("expected-ticks patch {}", enabled ? "ENABLED" : "disabled");
 
         return true;

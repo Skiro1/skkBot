@@ -169,7 +169,13 @@ public:
     int layoutModeGroundG = 160;
     int layoutModeGroundB = 160;
     bool disableShaders = false;
+    bool hideAttempts = false;
+    bool hidePlaytestText = false;
+    bool hideComplete = false;
     bool noDeathEffect = false;
+    bool noMirror = false;
+    bool noRespawnFlash = false;
+    bool noShaders = false;
     bool noEffect = false;
     bool hideEndscreen = false;
     bool hideNewBest = false;

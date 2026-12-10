@@ -19,7 +19,9 @@
 #include "physics/step_grid_hooks.hpp"
 #include "physics/cocos_string_opt.hpp"
 #include "physics/collision_bounds.hpp"
+#include "hacks/physicsbypass.hpp"
 #include "core/rng_lock.hpp"
+#include "core/memory_patch.hpp"
 #include "core/ui_input_wall.hpp"
 #include "version_offsets.hpp"
 #endif
@@ -43,6 +45,33 @@
 
 using namespace geode::prelude;
 using namespace skkbot2::gui;
+
+static uintptr_t g_enumPatchImmAddr = 0;
+static uint32_t g_enumPatchOrigImm = 0;
+static bool g_enumPatchInstalled = false;
+static uintptr_t g_stubPatchAddr = 0;
+static uint8_t g_stubPatchOrig[3] = {};
+static bool g_stubPatchInstalled = false;
+
+static void restoreGeodeLoaderPatches() {
+    if (g_enumPatchInstalled && g_enumPatchImmAddr) {
+        (void)skk::mem::patchBytes(g_enumPatchImmAddr, &g_enumPatchOrigImm, sizeof(g_enumPatchOrigImm));
+        g_enumPatchInstalled = false;
+    }
+    if (g_stubPatchInstalled && g_stubPatchAddr) {
+        (void)skk::mem::patchBytes(g_stubPatchAddr, g_stubPatchOrig, sizeof(g_stubPatchOrig));
+        g_stubPatchInstalled = false;
+    }
+}
+
+struct PatchCleanup {
+    ~PatchCleanup() {
+        disableExpectedTicksPatch();
+        skk::restoreCollisionBoundsOpt();
+        restoreGeodeLoaderPatches();
+    }
+};
+static PatchCleanup g_patchCleanup;
 
 $on_mod(Loaded) {
     auto& logger = skkbot2::Logger::get();
@@ -156,17 +185,14 @@ $on_mod(Loaded) {
                     "failed: unexpected imm 0x{:X} at +0x{:X}", cur, site - base));
                 break;
             }
-            DWORD protect = 0;
-            if (!VirtualProtect((LPVOID)site, 8, PAGE_EXECUTE_READWRITE,
-                    &protect)) {
-                patchLog("failed: VirtualProtect");
+            const uint32_t newVal = 0x2000;
+            g_enumPatchImmAddr = reinterpret_cast<uintptr_t>(immPtr);
+            g_enumPatchOrigImm = cur;
+            if (!skk::mem::patchBytes(g_enumPatchImmAddr, &newVal, sizeof(newVal))) {
+                patchLog("failed: patchBytes");
                 break;
             }
-            const uint32_t newVal = 0x2000;
-            memcpy(immPtr, &newVal, 4);
-            DWORD temp = 0;
-            VirtualProtect((LPVOID)site, 8, protect, &temp);
-            FlushInstructionCache(GetCurrentProcess(), immPtr, 4);
+            g_enumPatchInstalled = true;
             patchLog(fmt::format(
                 "applied: EnumProcessModules cb 0x400 -> 0x2000 at Geode.dll+0x{:X}",
                 site - base));
@@ -234,16 +260,13 @@ $on_mod(Loaded) {
                 break;
             }
             static constexpr uint8_t kStub[3] = { 0x31, 0xC0, 0xC3 };
-            DWORD protect = 0;
-            if (!VirtualProtect((LPVOID)entry, sizeof(kStub),
-                    PAGE_EXECUTE_READWRITE, &protect)) {
-                patchLog("failed: VirtualProtect");
+            g_stubPatchAddr = reinterpret_cast<uintptr_t>(entry);
+            std::memcpy(g_stubPatchOrig, entry, sizeof(g_stubPatchOrig));
+            if (!skk::mem::patchBytes(g_stubPatchAddr, kStub, sizeof(kStub))) {
+                patchLog("failed: patchBytes");
                 break;
             }
-            memcpy(entry, kStub, sizeof(kStub));
-            DWORD temp = 0;
-            VirtualProtect((LPVOID)entry, sizeof(kStub), protect, &temp);
-            FlushInstructionCache(GetCurrentProcess(), entry, sizeof(kStub));
+            g_stubPatchInstalled = true;
             patchLog(fmt::format(
                 "stubbed: userTriedToLoadDLLs -> return false at Geode.dll+0x{:X}",
                 (uintptr_t)owner->BeginAddress));

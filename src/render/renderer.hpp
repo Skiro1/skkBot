@@ -101,7 +101,7 @@ class Renderer {
         unsigned height = 1080;
         int fps = 60;
         int bitrateMbps = 50;
-        bool cudaZeroCopy = false;
+        bool cudaZeroCopy = true;
         bool fastRender = false;
         bool audioEnabled = false;
         std::string audioCodec = "aac";
