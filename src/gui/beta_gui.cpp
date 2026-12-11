@@ -2,6 +2,7 @@
 #include "gui/beta_actions.hpp"
 #include "gui/beta_widgets.hpp"
 #include "gui/blur.hpp"
+#include "gui/custom_bg.hpp"
 #include "gui/skkbot_gui.hpp"
 
 #include "skkBot.hpp"
@@ -82,6 +83,9 @@ struct State {
     std::vector<std::string> fontItems;
     bool fontsDirty = true;
     bool fontsFolderDownPrev = false;
+
+    std::vector<std::string> bgItems;
+    bool bgDirty = true;
 
     bool waveTrailOpen = true;
 
@@ -366,7 +370,12 @@ void drawShell(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
         glassBg = theme::rgb(35, 51, 83, 255);
     }
     if (g_cornerDiagMode == 3) glassBg = IM_COL32(40, 120, 255, 255);
+
+    const bool customBgAllowed = !theme::solidBackground && !useBlur;
     draw->AddRectFilled(min, max, glassBg, r);
+    if (customBgAllowed) {
+        skkbot2::gui::custom_bg::draw(draw, min, max, 1.0f, r);
+    }
 
     if (!theme::solidBackground) {
         (void)r;
@@ -3000,6 +3009,17 @@ inline void refreshFontList() {
     st.fontsDirty = false;
 }
 
+inline void refreshBgList() {
+    auto& st = state();
+    st.bgItems.clear();
+    st.bgItems.push_back("None");
+
+    auto files = skkbot2::gui::custom_bg::listImages();
+    for (auto& f : files) st.bgItems.push_back(std::move(f));
+
+    st.bgDirty = false;
+}
+
 void syncThemeJson();
 
 std::string applyAccentHex(const std::string& typed) {
@@ -3179,30 +3199,32 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
                            : ImGui::GetFontSize();
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
-    const float totalRowsH = rowH * 9.0f + rowGap * 8.0f + 44.0f * k;
+    const float totalRowsH = rowH * 10.0f + rowGap * 9.0f + 44.0f * k;
     const float seen = openT * totalRowsH;
     if (openT <= 0.001f || seen <= 0.001f) return 27.0f * k + kSectionGap * k;
 
     {
         draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
                            ImVec2(gridTL.x + width + 12.0f * k, y + seen + 12.0f * k), true);
-        static const char* const coIds[9] = {
+        static const char* const coIds[10] = {
             "##co_hl_solid", "##co_hl_blur", "##co_hl_anim", "##co_hl_font",
             "##co_hl_fs", "##co_hl_hue", "##co_hl_sat", "##co_hl_text",
-            "##co_hl_lefttabs",
+            "##co_hl_lefttabs", "##co_hl_bg",
         };
-        float tops[9], ho[9], av[9];
-        for (int i = 0; i < 9; ++i) {
+        const bool bgActive = !skkbot2::gui::custom_bg::selectedName().empty();
+        float tops[10], ho[10], av[10];
+        for (int i = 0; i < 10; ++i) {
             const float ry = y + static_cast<float>(i) * (rowH + rowGap);
             tops[i] = ry;
             const bool act = (i == 0 && theme::solidBackground) ||
                              (i == 1 && theme::blurEnabled) ||
                              (i == 2 && st.shellAnim) ||
-                             (i == 8 && st.leftTabs);
+                             (i == 8 && st.leftTabs) ||
+                             (i == 9 && bgActive);
             ho[i] = rowChannels(coIds[i], act, gridTL.x, gridTL.x + width, ry, k,
                                 av[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 9,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 10,
                      true, true);
         draw->PopClipRect();
     }
@@ -3217,8 +3239,9 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const bool row7L = seen >= (rowH * 7.0f + rowGap * 6.0f) * 0.85f;
     const bool row8L = seen >= (rowH * 8.0f + rowGap * 7.0f) * 0.85f;
     const bool row9L = seen >= (rowH * 9.0f + rowGap * 8.0f) * 0.85f;
-    const bool row10L =
-        seen >= (rowH * 9.0f + rowGap * 8.0f + 34.0f * k) * 0.85f;
+    const bool row10L = seen >= (rowH * 10.0f + rowGap * 9.0f) * 0.85f;
+    const bool row11L =
+        seen >= (rowH * 10.0f + rowGap * 9.0f + 34.0f * k) * 0.85f;
 
     float yy = y;
 
@@ -3463,6 +3486,207 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     }
 
     {
+        if (st.bgDirty || st.bgItems.empty()) {
+            refreshBgList();
+        }
+
+        const bool bgAllowed = !theme::solidBackground && !theme::blurEnabled;
+        const bool hasBg = !skkbot2::gui::custom_bg::selectedName().empty();
+        const bool on = hasBg && bgAllowed;
+        const ImVec2 tPos(gridTL.x, yy + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Background",
+                         on ? theme::rgbText(222, 228, 242) : capOff,
+                         on ? theme::rgbText(240, 245, 255) : capOff);
+
+        {
+            const char* bgLabel = "Background";
+            const ImVec2 lsz = df ? df->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, bgLabel) : ImGui::CalcTextSize(bgLabel);
+            const float qSize = 16.0f * k;
+            ImVec2 qMin(tPos.x + lsz.x + 8.0f * k, yy + (rowH - qSize) * 0.5f);
+            ImVec2 qMax(qMin.x + qSize, qMin.y + qSize);
+            ImGui::SetCursorScreenPos(qMin);
+            ImGui::InvisibleButton("##bg_help", ImVec2(qSize, qSize));
+            const bool hov = row10L && ImGui::IsItemHovered();
+            const ImU32 qCol = hov ? theme::rgbText(235, 242, 255) : theme::rgbText(150, 164, 188);
+            draw->AddCircle(ImVec2((qMin.x + qMax.x) * 0.5f, (qMin.y + qMax.y) * 0.5f), qSize * 0.5f, qCol, 0, 1.2f);
+            const char* q = "?";
+            const ImVec2 qsz = ImGui::CalcTextSize(q);
+            draw->AddText(ImVec2((qMin.x + qMax.x - qsz.x) * 0.5f, (qMin.y + qMax.y - qsz.y) * 0.5f - 1.0f * k), qCol, q);
+            if (hov) {
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.f * k, 16.f * k));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.f * k);
+                ImGui::BeginTooltip();
+                ImGui::Dummy(ImVec2(340.f * k, 0.f));
+                auto centered = [&](const char* txt) {
+                    float wtxt = ImGui::CalcTextSize(txt).x;
+                    float avail = ImGui::GetContentRegionAvail().x;
+                    if (avail > wtxt) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - wtxt) * 0.5f);
+                    ImGui::TextUnformatted(txt);
+                };
+                centered("Custom background (image or GIF)");
+                ImGui::Spacing();
+                centered("Works only when Blur and Solid are OFF.");
+                ImGui::Spacing();
+                centered("Deg: image rotation (degrees)");
+                centered("Align: anchor/position (C,T,B,L,R,TL,TR,BL,BR)");
+                centered("Mode: Fill, Fit, Stretch, Center, Tile");
+                centered("List: pick image/GIF from backgrounds folder");
+                centered("Folder: open backgrounds folder");
+                ImGui::EndTooltip();
+                ImGui::PopStyleVar(2);
+            }
+        }
+
+        const float btnSize = 34.0f * k;
+        const float gap = 8.0f * k;
+        const float folderX = gridTL.x + width - btnSize;
+        const float rotW = 96.0f * k;
+        const float alignW = 42.0f * k;
+        const float modeW = 58.0f * k;
+        const float fy = yy + (rowH - 34.0f * k) * 0.5f;
+
+        const ImVec2 lblSz = df ? df->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "Background")
+                                : ImGui::CalcTextSize("Background");
+        const float labelEnd = gridTL.x + lblSz.x + 8.0f * k + 16.0f * k + 8.0f * k;
+
+        float ddW = fieldW;
+        float fx = folderX - gap - ddW;
+        float modeX = fx - gap - modeW;
+        float alignX = modeX - gap - alignW;
+        float rotX = alignX - gap - rotW;
+        if (rotX < labelEnd) {
+            ddW = std::max(120.0f * k, ddW - (labelEnd - rotX));
+            fx = folderX - gap - ddW;
+            modeX = fx - gap - modeW;
+            alignX = modeX - gap - alignW;
+            rotX = alignX - gap - rotW;
+        }
+
+        float bgRot = skkbot2::gui::custom_bg::rotationDeg();
+        if (numberField(mf, "##set_cos_bg_rot", ImVec2(rotX, fy), rotW,
+                        bgRot, -360.0f, 360.0f, "deg", "%.0f", row10L, 1.0f)) {
+            while (bgRot >= 360.f) bgRot -= 360.f;
+            while (bgRot < 0.f) bgRot += 360.f;
+            skkbot2::gui::custom_bg::setRotationDeg(bgRot);
+            Mod::get()->setSavedValue("gui_custom_bg_rot", bgRot);
+        }
+
+        {
+            const ImVec2 bMin(alignX, fy);
+            const ImVec2 bMax(alignX + alignW, fy + 34.0f * k);
+            ImGui::SetCursorScreenPos(bMin);
+            ImGui::InvisibleButton("##set_cos_bg_align", ImVec2(alignW, 34.0f * k));
+            const bool hov = row10L && ImGui::IsItemHovered();
+            const bool held = hov && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            const ImU32 bg = held ? theme::rgb(52, 78, 120, 235)
+                            : hov ? theme::rgb(46, 68, 104, 228)
+                                  : theme::rgb(36, 54, 84, 214);
+            const ImU32 border = hov ? theme::rgb(126, 156, 212, 220) : theme::rgb(79, 108, 158, 178);
+            draw->AddRectFilled(bMin, bMax, bg, 8.0f * k);
+            draw->AddRect(bMin, bMax, border, 8.0f * k, 0, 1.0f);
+            auto am = skkbot2::gui::custom_bg::alignMode();
+            const char* label = skkbot2::gui::custom_bg::alignModeLabel(am);
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            draw->AddText(ImVec2(bMin.x + (alignW - ts.x) * 0.5f, bMin.y + (34.0f * k - ts.y) * 0.5f),
+                          hov ? theme::rgbText(235, 242, 255) : theme::rgbText(200, 214, 236), label);
+            if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && row10L) {
+                int next = (static_cast<int>(am) + 1) % 9;
+                auto nm = static_cast<skkbot2::gui::custom_bg::AlignMode>(next);
+                skkbot2::gui::custom_bg::setAlignMode(nm);
+                Mod::get()->setSavedValue("gui_custom_bg_align", skkbot2::gui::custom_bg::alignModeToString(nm));
+            }
+        }
+
+        {
+            const ImVec2 bMin(modeX, fy);
+            const ImVec2 bMax(modeX + modeW, fy + 34.0f * k);
+            ImGui::SetCursorScreenPos(bMin);
+            ImGui::InvisibleButton("##set_cos_bg_mode", ImVec2(modeW, 34.0f * k));
+            const bool hov = row10L && ImGui::IsItemHovered();
+            const bool held = hov && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            const ImU32 bg = held ? theme::rgb(52, 78, 120, 235)
+                            : hov ? theme::rgb(46, 68, 104, 228)
+                                  : theme::rgb(36, 54, 84, 214);
+            const ImU32 border = hov ? theme::rgb(126, 156, 212, 220) : theme::rgb(79, 108, 158, 178);
+            draw->AddRectFilled(bMin, bMax, bg, 8.0f * k);
+            draw->AddRect(bMin, bMax, border, 8.0f * k, 0, 1.0f);
+            auto mode = skkbot2::gui::custom_bg::fitMode();
+            const char* label = skkbot2::gui::custom_bg::fitModeLabel(mode);
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            draw->AddText(ImVec2(bMin.x + (modeW - ts.x) * 0.5f, bMin.y + (34.0f * k - ts.y) * 0.5f),
+                          hov ? theme::rgbText(235, 242, 255) : theme::rgbText(200, 214, 236), label);
+            if (hov && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && row10L) {
+                int next = (static_cast<int>(mode) + 1) % 5;
+                auto nm = static_cast<skkbot2::gui::custom_bg::FitMode>(next);
+                skkbot2::gui::custom_bg::setFitMode(nm);
+                Mod::get()->setSavedValue("gui_custom_bg_mode", skkbot2::gui::custom_bg::fitModeToString(nm));
+            }
+        }
+
+        std::string curBg = skkbot2::gui::custom_bg::selectedName();
+        int curBgIndex = 0;
+        if (!curBg.empty()) {
+            for (size_t i = 0; i < st.bgItems.size(); ++i) {
+                if (st.bgItems[i] == curBg) { curBgIndex = static_cast<int>(i); break; }
+            }
+        }
+        const char* bgPreview = (curBgIndex >= 0 && curBgIndex < static_cast<int>(st.bgItems.size()))
+                                    ? st.bgItems[curBgIndex].c_str()
+                                    : (curBg.empty() ? "None" : curBg.c_str());
+
+        const int bgPick = dropdownField(mf, "##set_cos_bg", ImVec2(fx, fy), ddW,
+                                         bgPreview, st.bgItems, curBgIndex, row10L);
+        if (bgPick >= 0 && bgPick < static_cast<int>(st.bgItems.size())) {
+            std::string chosen = st.bgItems[bgPick];
+            if (chosen == "None") {
+                skkbot2::gui::custom_bg::setSelectedName("");
+                Mod::get()->setSavedValue("gui_custom_bg_image", std::string(""));
+            } else {
+                skkbot2::gui::custom_bg::setSelectedName(chosen);
+                Mod::get()->setSavedValue("gui_custom_bg_image", chosen);
+            }
+            st.bgDirty = true;
+            skkbot2::Logger::get().info("skkBot2: custom background -> '{}'",
+                                        skkbot2::gui::custom_bg::selectedName().empty() ? "None" : skkbot2::gui::custom_bg::selectedName().c_str());
+            if (!chosen.empty() && chosen != "None") {
+                if (theme::solidBackground || theme::blurEnabled) {
+                    pushToast(st, "Background applies only when Blur/Solid are OFF", theme::Red);
+                }
+            }
+        }
+
+        const ImVec2 folderPos(folderX, yy + (rowH - btnSize) * 0.5f);
+        const ImVec2 folderSize(btnSize, btnSize);
+        ImGui::SetCursorScreenPos(folderPos);
+        ImGui::InvisibleButton("##set_cos_bg_folder", folderSize);
+        const bool folderHover = row10L && ImGui::IsItemHovered();
+        const bool folderDown = row10L && ImGui::IsItemActive();
+        static bool bgFolderDownPrev = false;
+        if (folderDown && !bgFolderDownPrev) {
+            std::error_code ec;
+            auto dir = skkbot2::gui::custom_bg::imagesDir();
+            std::filesystem::create_directories(dir, ec);
+            openFolderInExplorer(dir);
+            st.bgDirty = true;
+        }
+        bgFolderDownPrev = folderDown;
+
+        const float fhov = anim01(ImGui::GetID("##set_cos_bg_folder") ^ 0x4247,
+                                  folderHover ? 1.0f : 0.0f, 14.0f);
+        if (fhov > 0.004f) {
+            draw->AddRectFilled(folderPos, add(folderPos, folderSize),
+                                withAlpha(theme::AccentSoft, fhov), 28.0f * k);
+        }
+        draw->AddRect(folderPos, add(folderPos, folderSize),
+                      mixColor(theme::rgb(80, 100, 140), theme::rgb(126, 156, 212), fhov),
+                      28.0f * k);
+        const ImU32 iconCol = folderHover ? theme::Accent : theme::rgb(136, 148, 170);
+        drawFolderGlyph(draw, ImVec2(folderX + btnSize * 0.5f, yy + rowH * 0.5f), k, iconCol);
+
+        yy += rowH + rowGap;
+    }
+
+    {
         const float btnW = 108.0f * k, btnH = 30.0f * k, bGap = 10.0f * k;
         const float bx = gridTL.x + (width - (btnW * 2 + bGap)) * 0.5f;
         const float by = yy + 4.0f * k;
@@ -3470,7 +3694,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             const ImVec2 p(x, by);
             ImGui::SetCursorScreenPos(p);
             ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
-            const bool hov = row10L && ImGui::IsItemHovered();
+            const bool hov = row11L && ImGui::IsItemHovered();
             const float t = anim01(ImGui::GetID(id) ^ 0x4558, hov ? 1.0f : 0.0f, 14.0f);
             draw->AddRectFilled(p, add(p, ImVec2(btnW, btnH)),
                                 mixColor(theme::rgb(44, 50, 66), theme::rgb(62, 72, 94), t), 28.0f * k);
@@ -3480,7 +3704,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             draw->AddText(ImVec2(p.x + (btnW - tsz2.x) * 0.5f, p.y + (btnH - tsz2.y) * 0.5f),
                           theme::rgbText(215, 224, 240), label);
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            return row10L && ImGui::IsItemClicked(0);
+            return row11L && ImGui::IsItemClicked(0);
         };
         if (miniButton("##cos_exp", "Export", bx)) {
             pushToast(st, writeVisualJson(theme::solidBackground, theme::blurEnabled,
@@ -5315,6 +5539,19 @@ void render(bool open) {
             std::clamp(Mod::get()->getSavedValue<float>("gui_shell_anim_sec", 0.05f),
                        0.05f, 0.60f);
         view.leftTabs = Mod::get()->getSavedValue<bool>("gui_tabs_left", true);
+
+        skkbot2::gui::custom_bg::init();
+        skkbot2::gui::custom_bg::setSelectedName(
+            Mod::get()->getSavedValue<std::string>("gui_custom_bg_image", ""));
+        skkbot2::gui::custom_bg::setFitMode(
+            skkbot2::gui::custom_bg::fitModeFromString(
+                Mod::get()->getSavedValue<std::string>("gui_custom_bg_mode", "Fill")));
+        skkbot2::gui::custom_bg::setAlignMode(
+            skkbot2::gui::custom_bg::alignModeFromString(
+                Mod::get()->getSavedValue<std::string>("gui_custom_bg_align", "Center")));
+        skkbot2::gui::custom_bg::setRotationDeg(
+            Mod::get()->getSavedValue<float>("gui_custom_bg_rot", 0.f));
+        view.bgDirty = true;
         theme::solidBackground = true;
         theme::blurEnabled = true;
         bool loadedColor = false;

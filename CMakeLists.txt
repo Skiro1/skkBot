@@ -18,6 +18,8 @@ set(SKKBOT2_SOURCES
     src/gui/skkbot_gui.cpp
     src/gui/beta_gui.cpp
     src/gui/blur.cpp
+    src/gui/custom_bg.cpp
+    src/gui/gif_decoder.cpp
     src/format/skk_format.cpp
     src/format/skk3_format.cpp
     src/format/codec.cpp

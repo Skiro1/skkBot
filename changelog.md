@@ -1,3 +1,21 @@
+# v0.1.75 (2026-12-11)
+Custom panel background (image + animated GIF) in Cosmetics and a background texture lifetime fix.
+
+## Improvements
+- **Custom background (Settings -> Cosmetics)**: the menu panel can now show a custom image from the `backgrounds` folder (the folder button next to the Background dropdown opens it). Modes **Fill / Fit / Stretch / Center / Tile**, alignment (C, T, B, L, R, TL, TR, BL, BR) and rotation in degrees; applied when **Blur and Solid are OFF**, in classic and Beta UI. The image is clipped to the panel's rounded corners in every mode, including rotation.
+- **Animated GIF backgrounds**: `.gif` files appear in the same Background list and animate in place — own decoder (LZW, interlace, transparency, disposal 0..3, frame delays, NETSCAPE loop), full RGBA frames with lazy GPU texture upload under a VRAM budget, animation driven by ImGui time (no timers/sleeps), rotation and Tile re-baked per frame at half resolution. 0-delay GIFs use the browser 100 ms rule; finite loops hold the last frame.
+- **Background dropdown width** now matches the Font dropdown (`Deg` / `Align` / `Mode` moved left with a label-overlap guard).
+- **Core patching**: new raw byte-patch helper (`skk::mem::patchBytes`: VirtualProtect -> memcpy -> restore protect -> FlushInstructionCache); the TPS-bypass expected-ticks and collision-bounds patches were converted to it, and all runtime patches (Geode loader module-enum size, expected-ticks, collision bounds) are now restored on mod unload for a clean disable.
+
+## Fixes
+- **Fixed custom background texture leak (BUG-216)**: background textures were created with `new` and stored in `geode::Ref`, which retains on assignment — every drop (`= nullptr`, reassignment, cache clear) left one reference alive, so neither the CPU object nor its GL texture was ever freed. The issue existed for static images (switching backgrounds, rotation/Tile re-bakes) and grew fast with animated GIFs (per-frame re-bakes plus every uploaded frame texture). Creation references are now balanced and all releases go through a deferred queue flushed at the start of the next frame (the background is drawn before the Background list is handled in the same frame, so a texture referenced by the current draw list is never deleted mid-frame).
+- **GIF frame cache eviction**: cache cleanup now runs only after a successful upload and never touches the current frame, so a failed upload can no longer leave the active texture pointing at freed memory.
+- **Tile mode**: skipped the redundant rotation bake (Tile bakes rotation itself) — with animated GIFs it was wasted work on every frame.
+
+## Known issues
+- **Custom background (image + GIF) is new — bugs are possible**: edge cases in exotic GIFs (unusual disposal/interlace combos, very large frames), rendering glitches in specific mode/align/rotation combinations, and occasional artifacts when switching backgrounds or closing the menu. If you hit anything, report the image/GIF, the active mode and a screenshot — fixes are welcome.
+
+---
 # v0.1.74 (2026-12-11)
 VISUAL assists toggles (Hide/No) and ASSIST layout fixes.
 

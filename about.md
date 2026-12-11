@@ -41,7 +41,9 @@ that replaces the cocos frontend of the old skkBot.
 - **Modern ImGui GUI**: intuitive modern interface with tab navigation (Record,
   Assist, Video, Settings), Beta UI left-tabs layout (default on, can be disabled in Settings -> Cosmetics -> Beta UI), macro search, Solid background toggle, theme customization,
   custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG),
-  and classic window fallback
+  custom panel background (image **or animated GIF** from the `backgrounds` folder,
+  with Fill/Fit/Stretch/Center/Tile modes, alignment and rotation; active with Blur and
+  Solid off), and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
   Wave Trail Fix (draw + drag fixes), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
   and **Frame Window Counter** (subframe/NaN GD & default bands,

@@ -27,6 +27,7 @@ inline fs::path dataRoot() {
 inline fs::path replays() { return dataRoot() / "replays"; }
 inline fs::path videos() { return dataRoot() / "videos"; }
 inline fs::path fonts() { return dataRoot() / "fonts"; }
+inline fs::path backgrounds() { return dataRoot() / "backgrounds"; }
 
 inline fs::path ffmpeg() { return dataRoot() / "ffmpeg"; }
 
@@ -41,7 +42,7 @@ inline fs::path file(std::string_view name) {
 inline fs::path logFile(std::string_view name) { return file(name); }
 
 inline std::vector<fs::path> dataFolders() {
-    return { replays(), videos(), fonts(), ffmpeg() };
+    return { replays(), videos(), fonts(), backgrounds(), ffmpeg() };
 }
 
 inline std::vector<fs::path> ffmpegSearchPaths() {
@@ -67,6 +68,7 @@ inline std::vector<std::pair<std::string, fs::path>> summary() {
 
         { "videos", videos() },
         { "fonts", fonts() },
+        { "backgrounds", backgrounds() },
         { "ffmpeg", ffmpeg() },
         { "resources", resources() },
         { "log", logFile(kMainLogName) },
