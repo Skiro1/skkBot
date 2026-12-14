@@ -43,6 +43,8 @@ struct Replay {
     uint64_t levelFingerprint = 0;
     uint64_t tickCount = 0;
     uint8_t flags = 0;
+    bool hasSeed = false;
+    uint64_t seed = 0;
     uint64_t frameFixBytes = 0;
     std::vector<Action> actions;
 };

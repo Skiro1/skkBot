@@ -1,6 +1,10 @@
 #ifndef _skkBot_hpp
 #define _skkBot_hpp
 
+namespace skk::layout {
+void syncLayoutMode(bool enabled);
+}
+
 #include "utils.hpp"
 #include "lang/localization.hpp"
 #include "format/replay.hpp"
@@ -160,14 +164,6 @@ public:
     bool respawnTimeOverrideEnabled = false;
     int respawnTimeOverrideMs = 1000;
     bool layoutMode = false;
-    bool layoutModeRegularBg = false;
-    bool layoutModeDefaultArt = false;
-    int layoutModeBackgroundR = 160;
-    int layoutModeBackgroundG = 160;
-    int layoutModeBackgroundB = 160;
-    int layoutModeGroundR = 160;
-    int layoutModeGroundG = 160;
-    int layoutModeGroundB = 160;
     bool disableShaders = false;
     bool hideAttempts = false;
     bool hidePlaytestText = false;
@@ -229,7 +225,8 @@ public:
     GameObject* noclipLastDeathObject = nullptr;
 
     bool rngLocked = true;
-    static constexpr unsigned int rngSeedVal = 1;
+    static constexpr uint32_t kDefaultRngSeed = 1u;
+    uint32_t rngSeedVal = kDefaultRngSeed;
     uintptr_t capturedRngState = 0;
 
     double gameSpeed = 1.0;
@@ -877,8 +874,13 @@ public:
             activeSk->platformerMode = playLayer->m_levelSettings->m_platformerMode;
             activeSk->twoPlayerMode = playLayer->m_levelSettings->m_twoPlayerMode;
         }
+        const bool saveSeedOn =
+            geode::Mod::get()->getSavedValue<bool>("gui_record_seed", true);
+        const uint32_t activeSeed =
+            (saveSeedOn && rngSeedVal != 0) ? rngSeedVal : kDefaultRngSeed;
         activeSk->rngLocked = rngLocked;
-        activeSk->rngSeed = rngSeedVal;
+        activeSk->rngSeed = activeSeed;
+        activeSk->setupRngSeed = activeSeed;
         activeSk->persistenceAttempts.clear();
         dataModified = false;
     }
@@ -1918,8 +1920,8 @@ bool syncAccuracyFromGame() {
         return activeSk->levelName == level->m_levelName.c_str();
     }
 
-    static constexpr uint64_t forcedAttemptSeed() {
-        return static_cast<uint64_t>(rngSeedVal);
+    uint64_t forcedAttemptSeed() const {
+        return static_cast<uint64_t>(rngSeedVal != 0 ? rngSeedVal : kDefaultRngSeed);
     }
 
     uint64_t macroSetupSeed() const {

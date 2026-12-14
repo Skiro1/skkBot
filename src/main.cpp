@@ -812,7 +812,10 @@ $on_mod(Loaded) {
 
             renderer.onFrameDraw();
 
-            if (renderer.isRecording() && !renderer.levelPaused() &&
+            auto* pl = PlayLayer::get();
+            if (renderer.isRecording() && pl && pl->m_started &&
+                !pl->m_isPaused && !pl->m_hasCompletedLevel &&
+                !renderer.levelPaused() &&
                 skkbot2::gui::get().renderHideMenu) {
                 return;
             }

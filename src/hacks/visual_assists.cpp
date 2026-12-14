@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/binding/GameManager.hpp>
+#include <Geode/binding/PlayLayer.hpp>
 #include <Geode/modify/CurrencyRewardLayer.hpp>
 #include <Geode/modify/EndLevelLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -64,12 +65,30 @@ void syncHooks() {
     const bool noRespawn = e && e->noRespawnFlash;
     const bool noShaders = e && e->noShaders;
     const bool hideComplete = e && e->hideComplete;
+    const int prevShaderState = g_shaderState;
     syncHookGroup(g_deathEffectHooks, g_deathEffectState, noDeath);
     syncHookGroup(g_mirrorHooks, g_mirrorState, noMirror);
     syncHookGroup(g_respawnFlashHooks, g_respawnFlashState, noRespawn);
     syncHookGroup(g_shaderHooks, g_shaderState, noShaders);
     syncHookGroup(g_hideCompleteEndHooks, g_hideCompleteEndState, hideComplete);
     syncHookGroup(g_hideCompleteRewardHooks, g_hideCompleteRewardState, hideComplete);
+
+    if (prevShaderState != -1 && prevShaderState != g_shaderState) {
+        if (auto* pl = PlayLayer::get(); pl && pl->m_shaderLayer) {
+            if (noShaders) {
+                pl->m_shaderLayer->m_state.m_usesShaders = false;
+                pl->m_shaderLayer->m_state.m_zLayerDirty = true;
+                pl->updateShaderLayer(0.0f);
+                if (pl->m_shaderLayer->getParent()) {
+                    pl->m_shaderLayer->removeFromParentAndCleanup(false);
+                }
+            } else if (!(e && e->layoutMode)) {
+                pl->m_shaderLayer->m_state.m_prevTime = -1.0;
+                pl->m_shaderLayer->m_state.m_zLayerDirty = true;
+                pl->updateShaderLayer(0.0f);
+            }
+        }
+    }
 }
 
 void loadAndSync() {
@@ -149,10 +168,14 @@ class $modify(SkkVisualCurrencyRewardLayer, CurrencyRewardLayer) {
 class $modify(SkkVisualShaderLayer, ShaderLayer) {
     static void onModify(auto& self) {
         skk::visual::registerHooks(self, skk::visual::g_shaderHooks,
-            {"ShaderLayer::performCalculations"});
+            {"ShaderLayer::performCalculations", "ShaderLayer::visit"});
     }
 
     void performCalculations() {
+        ShaderLayer::performCalculations();
         m_state.m_usesShaders = false;
+    }
+
+    void visit() {
     }
 };

@@ -3,10 +3,13 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -857,6 +860,142 @@ inline bool numberField(ImFont* font, const char* id, ImVec2 pos, float width,
     return changed;
 }
 
+inline bool uintField(ImFont* font, const char* id, ImVec2 pos, float width,
+                      uint32_t& value, uint32_t min, uint32_t max, bool enabled,
+                      uint32_t wheelStep = 1u, uint32_t fineWheelStep = 10u) {
+    const float k = uiScale();
+    const ImVec2 size(width, 34.0f * k);
+    const ImGuiID key = ImGui::GetID(id);
+    NumberEditState& edit = numberEditState(key);
+    if (!enabled) edit.editing = false;
+    if (!edit.editing) {
+        std::snprintf(edit.buf, sizeof(edit.buf), "%llu",
+                      static_cast<unsigned long long>(value));
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const bool hovered = enabled && ImGui::IsMouseHoveringRect(pos, add(pos, size));
+    const float bT = anim01(key ^ 0x5546, (hovered || edit.editing) ? 1.0f : 0.0f, 14.0f);
+    const ImU32 boxBg = !enabled ? theme::rgb(36, 42, 56, 150) : theme::rgb(34, 46, 68, 150);
+    const ImU32 boxBd = !enabled ? theme::rgb(54, 62, 82)
+                                 : mixColor(theme::rgb(80, 100, 140), theme::rgb(126, 156, 212), bT);
+    draw->AddRectFilled(pos, add(pos, size), boxBg, 28.0f * k);
+    draw->AddRect(pos, add(pos, size), boxBd, 28.0f * k);
+
+    bool changed = false;
+
+    if (edit.editing) {
+        constexpr ImGuiInputTextFlags flags = ImGuiInputTextFlags_CharsDecimal |
+                                              ImGuiInputTextFlags_AutoSelectAll;
+        if (edit.pendingFocus) {
+            ImGui::SetKeyboardFocusHere();
+            edit.pendingFocus = false;
+        }
+        if (font) ImGui::PushFont(font);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, vec4(theme::rgbText(220, 227, 243)));
+        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, vec4(withAlpha(theme::Accent, 0.35f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 28.0f * k);
+        const float padY = std::max(0.0f, (size.y - ImGui::GetFontSize()) * 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f * k, padY));
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + 2.0f * k, pos.y));
+        ImGui::SetNextItemWidth(size.x - 4.0f * k);
+        char editId[40];
+        std::snprintf(editId, sizeof(editId), "%s_it", id);
+        ImGui::InputText(editId, edit.buf, sizeof(edit.buf), flags);
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(6);
+        if (font) ImGui::PopFont();
+
+        if (ImGui::IsItemDeactivated()) {
+            edit.editing = false;
+            bool allDigits = (edit.buf[0] != '\0');
+            for (const char* p = edit.buf; *p; ++p) {
+                if (*p < '0' || *p > '9') {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) {
+                errno = 0;
+                char* end = nullptr;
+                const unsigned long long parsed = std::strtoull(edit.buf, &end, 10);
+                if (end != edit.buf && end && *end == '\0') {
+                    const uint32_t next = (errno == ERANGE || parsed >= static_cast<unsigned long long>(max))
+                        ? max
+                        : static_cast<uint32_t>(std::clamp<unsigned long long>(
+                              parsed, static_cast<unsigned long long>(min),
+                              static_cast<unsigned long long>(max)));
+                    if (next != value) {
+                        value = next;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+    } else {
+        if (hovered && ImGui::GetIO().MouseWheel != 0.0f) {
+            const float w = ImGui::GetIO().MouseWheel;
+            const uint32_t old = value;
+            const uint32_t step = (ImGui::GetIO().KeyShift && fineWheelStep > 0)
+                ? fineWheelStep
+                : (wheelStep > 0 ? wheelStep : 1u);
+            if (w > 0.0f) {
+                value = (value >= max || max - value <= step) ? max : (value + step);
+            } else {
+                value = (value <= min || value - min <= step) ? min : (value - step);
+            }
+            ImGui::GetIO().MouseWheel = 0.0f;
+            changed = (value != old);
+        }
+
+        ImGui::SetCursorScreenPos(pos);
+        ImGui::BeginDisabled(!enabled);
+        const bool clicked = ImGui::InvisibleButton(id, size, blockedButtonFlags(enabled));
+        ImGui::EndDisabled();
+        if (clicked && enabled) {
+            edit.editing = true;
+            edit.pendingFocus = true;
+        }
+        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(value));
+        const float kt = uiTextScale();
+        const float vSize = pxSize(13.0f * kt);
+        ImVec2 vw = font ? font->CalcTextSizeA(vSize, FLT_MAX, 0.0f, buf) : ImVec2(0, 0);
+        if (font) {
+            InkMeasure vm;
+            const bool haveV = measureGlyphInk(font, vSize, buf, vm);
+            const float inkW = haveV ? (vm.x1 - vm.x0) : vw.x;
+            const float inkH = haveV ? (vm.y1 - vm.y0) : vw.y;
+            const float inkL = haveV ? vm.x0 : 0.0f;
+            const float inkT = haveV ? vm.y0 : 0.0f;
+            const float tx = pos.x + (size.x - inkW) * 0.5f - inkL;
+            const float ty = pos.y + (size.y - inkH) * 0.5f - inkT;
+            draw->AddText(font, vSize, ImVec2(tx, ty),
+                          !enabled ? theme::rgb(158, 167, 187) : theme::rgbText(220, 227, 243),
+                          buf);
+        }
+    }
+    if (std::abs(static_cast<double>(value) - edit.lastVal) > 0.5) {
+        edit.lastVal = static_cast<double>(value);
+        edit.flashStart = static_cast<float>(ImGui::GetTime());
+    }
+    const float age = static_cast<float>(ImGui::GetTime()) - edit.flashStart;
+    const float ft = std::clamp(1.0f - age / 0.40f, 0.0f, 1.0f);
+    if (enabled && ft > 0.004f) {
+        const float fk = ft * ft * (3.0f - 2.0f * ft);
+        drawSoftHalo(draw, pos, add(pos, size), 28.0f * k, theme::Accent, 1.1f * fk, k);
+    }
+    return changed;
+}
+
 struct HexEditState {
     char buf[16];
     bool editing = false;
@@ -983,6 +1122,19 @@ inline ImVec2& dropdownOpenPos() {
     return p;
 }
 
+inline int& dropdownConsumedClickFrame() {
+    static int f = -1;
+    return f;
+}
+
+inline void markDropdownClickConsumed() {
+    dropdownConsumedClickFrame() = ImGui::GetFrameCount();
+}
+
+inline bool dropdownClickConsumedThisFrame() {
+    return dropdownConsumedClickFrame() == ImGui::GetFrameCount();
+}
+
 inline int dropdownField(ImFont* font, const char* id, ImVec2 pos, float width,
                          const char* preview, const std::vector<std::string>& items,
                          int curIndex, bool enabled) {
@@ -1058,6 +1210,7 @@ ImGuiID& openId = dropdownOpenId();
 float& scroll = dropdownScroll();
 ImVec2& openPos = dropdownOpenPos();
 if (clicked && enabled) {
+    markDropdownClickConsumed();
     if (openId == key) {
         openId = 0;
     } else {
@@ -1110,6 +1263,10 @@ scroll = std::clamp(scroll, 0.0f, maxScroll);
 
 const bool overPanel = ImGui::IsMouseHoveringRect(panelMin, panelMax);
 const bool clickNow = ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2);
+
+if (clickNow && overPanel) {
+    markDropdownClickConsumed();
+}
 
 if (ImGui::GetIO().MouseWheel != 0.0f) {
     if (overPanel && maxScroll > 0.0f) {

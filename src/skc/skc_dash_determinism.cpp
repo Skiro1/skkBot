@@ -115,16 +115,21 @@ class $modify(SkcDashRotation, PlayerObject) {
             static_cast<double>(m_fields->dash.baseRot) +
             static_cast<double>(m_fields->dash.ratePerSec) * elapsed);
 
-        this->setRotation(canon);
+        const float diff = std::fabs(gdRot - canon);
+        constexpr float kMaxDriftDeg = 45.0f;
+        if (diff <= kMaxDriftDeg) {
+            this->setRotation(canon);
+        }
 
         skkbot2::log::info(
             "[SKC] dash-rot-canon f={} rec={} play={} gd={:a} canon={:a} "
-            "base={:a} rate={:a} elapsed={:a}",
+            "base={:a} rate={:a} elapsed={:a} diff={:a} applied={}",
             skk::skc::FrameClock::get().getFrame(),
             bot.isRecording() ? 1 : 0, bot.isPlaying() ? 1 : 0,
             static_cast<double>(gdRot), static_cast<double>(canon),
             static_cast<double>(m_fields->dash.baseRot),
-            static_cast<double>(m_fields->dash.ratePerSec), elapsed);
+            static_cast<double>(m_fields->dash.ratePerSec), elapsed,
+            static_cast<double>(diff), (diff <= kMaxDriftDeg) ? 1 : 0);
     }
 };
 

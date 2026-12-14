@@ -488,10 +488,9 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
 
     cocos2d::ccColor4F lineColor = isJumpInput ? g_settings.jumpColor : g_settings.normalColor;
     if (isPlayer2) {
-        lineColor.r *= 0.85f;
-        lineColor.g *= 0.85f;
-        lineColor.b *= 0.85f;
-        lineColor.a *= 0.65f;
+        lineColor = isJumpInput
+            ? cocos2d::ccColor4F{1.0f, 0.0f, 0.0f, 1.0f}
+            : cocos2d::ccColor4F{0.0f, 1.0f, 0.0f, 1.0f};
     }
 
     float effectiveDt = tickDelta(layer) * static_cast<float>(stepMultiplier);
@@ -502,7 +501,18 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
 
         if (g_simDead) break;
 
+        if (simPlayer->m_shipStreak) {
+            const int streakType = static_cast<int>(simPlayer->m_shipStreakType);
+            if (streakType < 2 || streakType > 6) {
+                simPlayer->m_shipStreakType = static_cast<ShipStreak>(2);
+            }
+        }
+
         simPlayer->update(effectiveDt);
+
+        simPlayer->m_unkUnused3 = simPlayer->getRotation();
+        simPlayer->updateRotation(effectiveDt);
+        simPlayer->m_shipRotation = simPlayer->getPosition();
 
         if (!g_settings.noCollisions && layer->checkCollisions(simPlayer, effectiveDt, false) == 1) {
             g_simDead = true;

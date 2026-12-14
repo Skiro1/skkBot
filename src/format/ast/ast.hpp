@@ -15,6 +15,8 @@ struct Metadata {
     double tps = 240.0;
     std::string build;
     uint32_t loopBlocks = 0;
+    bool hasSeed = false;
+    uint64_t seed = 0;
 };
 
 struct Replay {

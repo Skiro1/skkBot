@@ -165,6 +165,8 @@ bool skk::ttrl::parse(std::span<const uint8_t> data, skk::ttrl::Replay& out,
     if (flags & kFlagSeed) {
         uint64_t seed = 0;
         if (!reader.readVarint(seed)) return fail("ttrl: truncated at seed");
+        out.hasSeed = true;
+        out.seed = seed;
     }
     if (flags & kFlagStartPos) {
         float startPos = 0.f;
@@ -309,10 +311,17 @@ bool skk::ttrl::toSkcMacro(const skk::ttrl::Replay& replay, skc::Macro& out,
     std::string reason;
     if (!skc::validateActions(out.actions, reason)) return fail("ttrl: " + reason);
 
+    if (replay.hasSeed && replay.seed != 0) {
+        out.rngSeed = replay.seed;
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
+
     skkbot2::log::warn(
-        "[TTRL] {} inputs -> {} actions, dropped {} release(s) with no press and "
+        "[TTRL] {} inputs -> {} actions (seed={}), dropped {} release(s) with no press and "
         "rebuilt {} collapsed tap(s), frame shift {:+d} (first click {} -> {})",
-        replay.actions.size(), out.actions.size(), droppedRelease, droppedDuplicate,
+        replay.actions.size(), out.actions.size(), out.rngSeed, droppedRelease, droppedDuplicate,
         kFrameShift, firstKeptRaw, out.actions.front().frame);
     return true;
 }

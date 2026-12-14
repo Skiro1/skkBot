@@ -720,10 +720,17 @@ bool skk::echo::toSkcMacro(const Replay& replay, skc::Macro& out,
     std::string reason;
     if (!skc::validateActions(out.actions, reason)) return fail("echo: " + reason);
 
+    if (replay.hasSeed && replay.seed != 0) {
+        out.rngSeed = replay.seed;
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
+
     skkbot2::log::warn(
-        "[ECHO] {} inputs -> {} actions, dropped {} release(s) with no press and "
+        "[ECHO] {} inputs -> {} actions (seed={}), dropped {} release(s) with no press and "
         "rebuilt {} collapsed tap(s), frame shift {:+d} (first click {} -> {})",
-        replay.actions.size(), out.actions.size(), droppedRelease, droppedDuplicate,
+        replay.actions.size(), out.actions.size(), out.rngSeed, droppedRelease, droppedDuplicate,
         kFrameShift, replay.actions.front().frame, out.actions.front().frame);
     return true;
 }

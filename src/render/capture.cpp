@@ -156,13 +156,14 @@ static GLuint makeTexture(GLenum internal, GLsizei w, GLsizei h) {
     return tex;
 }
 
-bool FboCapture::init(unsigned width, unsigned height) {
+bool FboCapture::init(unsigned width, unsigned height, bool deferStorage) {
     destroy();
     m_width = width;
     m_height = height;
     m_nv12Size = static_cast<size_t>(width) * height * 3 / 2;
     m_fade = 1.0f;
     m_cudaTextureDirect = false;
+    m_texCursor = 0;
     m_visitMs = 0.0;
     m_visitN = 0;
 
@@ -192,33 +193,100 @@ bool FboCapture::init(unsigned width, unsigned height) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    m_yTex = makeTexture(GL_R8, static_cast<GLsizei>(width),
-                         static_cast<GLsizei>(height));
-    glGenFramebuffers(1, &m_yFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           m_yTex, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        skkbot2::log::error(
-            "[RENDER] Y plane FBO incomplete - the luma target must be a "
-            "colour-renderable single-channel format");
-        return false;
+    m_issued = 0;
+    m_syncBusy.store(false, std::memory_order_relaxed);
+    m_syncBusySkips = 0;
+
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+    if (!deferStorage) {
+        return initPbos();
+    }
+    return true;
+}
+
+bool FboCapture::initCudaTextures(int count) {
+    if (count <= 0) count = 1;
+    if (!m_yTexPool.empty() && static_cast<int>(m_yTexPool.size()) == count) {
+        return true;
+    }
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+
+    m_yTexPool.resize(count, 0);
+    m_yFboPool.resize(count, 0);
+    m_uvTexPool.resize(count, 0);
+    m_uvFboPool.resize(count, 0);
+
+    for (int i = 0; i < count; ++i) {
+        m_yTexPool[i] = makeTexture(GL_R8, static_cast<GLsizei>(m_width),
+                                    static_cast<GLsizei>(m_height));
+        glGenFramebuffers(1, &m_yFboPool[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_yFboPool[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               m_yTexPool[i], 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            skkbot2::log::error("[RENDER] Y pool FBO[{}] incomplete", i);
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            return false;
+        }
+
+        m_uvTexPool[i] = makeTexture(GL_RG8, static_cast<GLsizei>(m_width / 2),
+                                     static_cast<GLsizei>(m_height / 2));
+        glGenFramebuffers(1, &m_uvFboPool[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_uvFboPool[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               m_uvTexPool[i], 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            skkbot2::log::error("[RENDER] UV pool FBO[{}] incomplete", i);
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            return false;
+        }
+    }
+    m_texCursor = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+    return true;
+}
+
+bool FboCapture::initPbos() {
+    if (m_pbo[0]) {
+        return true;
+    }
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+
+    if (!m_yTex) {
+        m_yTex = makeTexture(GL_R8, static_cast<GLsizei>(m_width),
+                             static_cast<GLsizei>(m_height));
+        glGenFramebuffers(1, &m_yFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               m_yTex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            skkbot2::log::error(
+                "[RENDER] Y plane FBO incomplete - the luma target must be a "
+                "colour-renderable single-channel format");
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            return false;
+        }
     }
 
-    m_uvTex = makeTexture(GL_RG8, static_cast<GLsizei>(width / 2),
-                          static_cast<GLsizei>(height / 2));
-    glGenFramebuffers(1, &m_uvFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           m_uvTex, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        skkbot2::log::error(
-            "[RENDER] UV plane FBO incomplete - the chroma target must be a "
-            "colour-renderable two-channel format");
-        return false;
+    if (!m_uvTex) {
+        m_uvTex = makeTexture(GL_RG8, static_cast<GLsizei>(m_width / 2),
+                              static_cast<GLsizei>(m_height / 2));
+        glGenFramebuffers(1, &m_uvFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               m_uvTex, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            skkbot2::log::error(
+                "[RENDER] UV plane FBO incomplete - the chroma target must be a "
+                "colour-renderable two-channel format");
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            return false;
+        }
     }
 
-    const size_t yBytes = static_cast<size_t>(width) * height;
+    const size_t yBytes = static_cast<size_t>(m_width) * m_height;
     const size_t uvBytes = yBytes / 2;
     glGenBuffers(PBO_COUNT, m_pbo);
     for (int i = 0; i < PBO_COUNT; i++) {
@@ -233,10 +301,7 @@ bool FboCapture::init(unsigned width, unsigned height) {
         m_seq[i] = 0;
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    m_issued = 0;
     m_syncBuf.assign(m_nv12Size, 0);
-    m_syncBusy.store(false, std::memory_order_relaxed);
-    m_syncBusySkips = 0;
 
     glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
     return true;
@@ -275,7 +340,24 @@ void FboCapture::destroy() {
             glDeleteBuffers(1, &m_pbo[i]);
             m_pbo[i] = 0;
         }
-    }    if (m_yFbo) {
+    }    for (unsigned fbo : m_yFboPool) {
+        if (fbo) glDeleteFramebuffers(1, &fbo);
+    }
+    m_yFboPool.clear();
+    for (unsigned fbo : m_uvFboPool) {
+        if (fbo) glDeleteFramebuffers(1, &fbo);
+    }
+    m_uvFboPool.clear();
+    for (unsigned tex : m_yTexPool) {
+        if (tex) glDeleteTextures(1, &tex);
+    }
+    m_yTexPool.clear();
+    for (unsigned tex : m_uvTexPool) {
+        if (tex) glDeleteTextures(1, &tex);
+    }
+    m_uvTexPool.clear();
+    m_texCursor = 0;
+    if (m_yFbo) {
         glDeleteFramebuffers(1, &m_yFbo);
         m_yFbo = 0;
     }
@@ -335,6 +417,13 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
     if (!scene) {
         return;
     }
+    const GLboolean prevScissor = static_cast<GLboolean>(glIsEnabled(GL_SCISSOR_TEST));
+    const GLboolean prevStencil = static_cast<GLboolean>(glIsEnabled(GL_STENCIL_TEST));
+    GLboolean prevColorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    glGetBooleanv(GL_COLOR_WRITEMASK, prevColorMask);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -345,13 +434,31 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
     glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
     glDisable(GL_BLEND);
+    glColorMask(prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3]);
+    if (prevStencil) {
+        glEnable(GL_STENCIL_TEST);
+    }
+    if (prevScissor) {
+        glEnable(GL_SCISSOR_TEST);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void FboCapture::issueReadback(int64_t pts) {
+void FboCapture::issueReadback(int64_t pts, int texSlot) {
     const bool texDirect = m_cudaTextureDirect;
+    const unsigned targetYFbo =
+        (texDirect && !m_yFboPool.empty() && texSlot >= 0 &&
+         texSlot < static_cast<int>(m_yFboPool.size()))
+            ? m_yFboPool[texSlot]
+            : m_yFbo;
+    const unsigned targetUvFbo =
+        (texDirect && !m_uvFboPool.empty() && texSlot >= 0 &&
+         texSlot < static_cast<int>(m_uvFboPool.size()))
+            ? m_uvFboPool[texSlot]
+            : m_uvFbo;
     int slot = -1;
     if (!texDirect) {
         if (!pickIssueSlot(&slot)) {
@@ -388,7 +495,7 @@ void FboCapture::issueReadback(int64_t pts) {
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, m_yFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, targetYFbo);
     glViewport(0, 0, static_cast<GLsizei>(m_width),
                static_cast<GLsizei>(m_height));
     glDisable(GL_BLEND);
@@ -404,7 +511,7 @@ void FboCapture::issueReadback(int64_t pts) {
     glBindVertexArray(0);
     logGLErr("passY draw");
 
-    glBindFramebuffer(GL_FRAMEBUFFER, m_uvFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, targetUvFbo);
     glViewport(0, 0, static_cast<GLsizei>(m_width / 2),
                static_cast<GLsizei>(m_height / 2));
     glDisable(GL_BLEND);
@@ -444,6 +551,7 @@ void FboCapture::issueReadback(int64_t pts) {
 
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     } else {
+        glFlush();
         m_issued++;
     }
     glUseProgram(0);
@@ -587,7 +695,8 @@ bool FboCapture::hasFreeSlot() const {
         if (m_mapped[s] == nullptr && m_fence[s] == 0 && !m_heldInCuda[s]) {
             return true;
         }
-        if (!m_encBusy[s].load(std::memory_order_acquire)) {
+        if ((m_mapped[s] != nullptr || m_heldInCuda[s]) &&
+            !m_encBusy[s].load(std::memory_order_acquire)) {
             return true;
         }
     }
@@ -637,12 +746,14 @@ bool FboCapture::grab(int64_t pts, GrabResult* out) {
         return false;
     }
     if (m_cudaTextureDirect) {
-        if (!m_sceneFbo || !m_yTex || !m_uvTex) {
+        if (!m_sceneFbo || m_yTexPool.empty() || m_uvTexPool.empty()) {
             return false;
         }
-        issueReadback(pts);
+        const int texSlot = static_cast<int>(m_texCursor % m_yTexPool.size());
+        ++m_texCursor;
+        issueReadback(pts, texSlot);
         out->data = nullptr;
-        out->slot = -1;
+        out->slot = texSlot;
         out->preCopied = false;
         out->cudaTextureDirect = true;
         out->pts = pts;

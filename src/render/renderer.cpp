@@ -27,6 +27,8 @@
 #include "../hacks/physicsbypass.hpp"
 
 #ifdef GEODE_IS_WINDOWS
+#include <timeapi.h>
+#include <dxgi.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_cuda.h>
 #endif
@@ -154,43 +156,48 @@ static PauseLayer* findOpenPauseLayerRecursive(CCNode* node) {
 
 constexpr double kTrailerHold = 2.0 / 60.0;
 
-static int s_diagBeg = 0, s_diagPre = 0, s_diagPost = 0, s_diagOut = 0,
-           s_diagRest = 0;
-void diagViewState(const char* where, int cap) {
-    int* counter = nullptr;
-    if (strcmp(where, "begin") == 0) {
-        counter = &s_diagBeg;
-    } else if (strcmp(where, "pre-set") == 0) {
-        counter = &s_diagPre;
-    } else if (strcmp(where, "post-scale") == 0) {
-        counter = &s_diagPost;
-    } else if (strcmp(where, "to-output") == 0) {
-        counter = &s_diagOut;
-    } else if (strcmp(where, "restored") == 0) {
-        counter = &s_diagRest;
+#ifdef GEODE_IS_WINDOWS
+struct GpuVendorPresence {
+    bool nvidia = false;
+    bool amd = false;
+    bool intel = false;
+    bool queried = false;
+};
+
+static GpuVendorPresence detectGpuVendors() {
+    GpuVendorPresence out;
+    HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+    if (!dxgi) {
+        return out;
     }
-    if (counter == nullptr || *counter >= cap) {
-        return;
+    using PfnCreateFactory1 = HRESULT(WINAPI*)(REFIID, void**);
+    auto createFactory1 = reinterpret_cast<PfnCreateFactory1>(
+        GetProcAddress(dxgi, "CreateDXGIFactory1"));
+    if (!createFactory1) {
+        FreeLibrary(dxgi);
+        return out;
     }
-    (*counter)++;
-    auto dir = CCDirector::get();
-    auto view = CCEGLView::sharedOpenGLView();
-    CCSize fsz = view->getFrameSize();
-    CCSize wsz = dir->getWinSize();
-    CCSize dsz = view->getDesignResolutionSize();
-    GLint vp[4] = {0, 0, 0, 0};
-    glGetIntegerv(GL_VIEWPORT, vp);
-    GLint tex = 0, prog = 0, activeTex = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTex);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
-    skkbot2::log::info(
-        "[RENDER DIAG {}] frame={}x{} win={}x{} design={}x{} csf={:.3f} "
-        "vp={}x{}@{}x{} tex={} active={} prog={}",
-        where, fsz.width, fsz.height, wsz.width, wsz.height, dsz.width,
-        dsz.height, dir->getContentScaleFactor(), vp[2], vp[3], vp[0], vp[1],
-        tex, activeTex, prog);
+    IDXGIFactory1* factory = nullptr;
+    if (SUCCEEDED(createFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory) {
+        out.queried = true;
+        IDXGIAdapter1* adapter = nullptr;
+        for (UINT idx = 0; factory->EnumAdapters1(idx, &adapter) != DXGI_ERROR_NOT_FOUND; ++idx) {
+            DXGI_ADAPTER_DESC1 desc{};
+            if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+                if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+                    if (desc.VendorId == 0x10DE) out.nvidia = true;
+                    else if (desc.VendorId == 0x1002) out.amd = true;
+                    else if (desc.VendorId == 0x8086) out.intel = true;
+                }
+            }
+            adapter->Release();
+        }
+        factory->Release();
+    }
+    FreeLibrary(dxgi);
+    return out;
 }
+#endif
 
 void silentChangeSize(CCSize size) {
     if (size.width <= 0.0f || size.height <= 0.0f) {
@@ -201,26 +208,23 @@ void silentChangeSize(CCSize size) {
     }
     auto director = CCDirector::sharedDirector();
     auto view = CCEGLView::sharedOpenGLView();
-    diagViewState("pre-set", 100);
     view->CCEGLViewProtocol::setFrameSize(size.width, size.height);
     director->updateScreenScale(size);
-    diagViewState("post-scale", 100);
     director->setViewport();
     director->setProjection(kCCDirectorProjection2D);
     glViewport(0, 0, size.width, size.height);
 }
 
-static CCSize s_shaderLayerSize(-1.0f, -1.0f);
 void resizeShaderLayer(CCSize size) {
     auto* gjbgl = GJBaseGameLayer::get();
     if (!gjbgl || !gjbgl->m_shaderLayer) {
         return;
     }
-    if (s_shaderLayerSize == size) {
+    ShaderLayer* sh = gjbgl->m_shaderLayer;
+    if (sh->m_renderTexture && sh->m_screenSize.equals(size) &&
+        sh->m_targetTextureSize.equals(size)) {
         return;
     }
-    s_shaderLayerSize = size;
-    ShaderLayer* sh = gjbgl->m_shaderLayer;
     auto winSize = CCDirector::get()->getWinSize();
 
     sh->m_screenSize = size;
@@ -229,20 +233,32 @@ void resizeShaderLayer(CCSize size) {
 
     float csf = CCDirector::get()->getContentScaleFactor();
     CCDirector::get()->setContentScaleFactor(1.0f);
-    sh->m_renderTexture->release();
+    if (sh->m_renderTexture) {
+        sh->m_renderTexture->release();
+    }
     sh->m_renderTexture = CCRenderTexture::create(
         size.width, size.height, kCCTexture2DPixelFormat_RGBA8888);
     sh->m_renderTexture->retain();
     CCDirector::get()->setContentScaleFactor(csf);
 
-    sh->m_sprite->setTexture(sh->m_renderTexture->getSprite()->getTexture());
-    sh->m_textureContentSize = sh->m_sprite->getTexture()->getContentSize();
-    sh->m_targetTextureSize = size;
-    sh->m_targetTextureSizeExtra = CCSize(0.0f, 0.0f);
-    sh->m_sprite->setTextureRect(
-        {-1.0f, -1.0f, size.width + 2.0f, size.height + 2.0f});
-    sh->m_state.m_textureScaleX = size.width / winSize.width;
-    sh->m_state.m_textureScaleY = size.height / winSize.height;
+    if (sh->m_sprite) {
+        sh->m_sprite->setTexture(sh->m_renderTexture->getSprite()->getTexture());
+        sh->m_textureContentSize = sh->m_sprite->getTexture()->getContentSize();
+        sh->m_targetTextureSize = size;
+        sh->m_targetTextureSizeExtra = CCSize(0.0f, 0.0f);
+        sh->m_sprite->setTextureRect(
+            {-1.0f, -1.0f, size.width + 2.0f, size.height + 2.0f});
+        sh->m_sprite->setPosition({0.0f, 0.0f});
+        sh->m_sprite->setAnchorPoint({0.0f, 0.0f});
+        sh->m_sprite->setScaleX(1.0f);
+        sh->m_sprite->setScaleY(1.0f);
+    }
+    sh->m_state.m_textureScaleX = 1.0f;
+    sh->m_state.m_textureScaleY = 1.0f;
+    if (sh->m_sprite && sh->m_sprite->getShaderProgram()) {
+        sh->m_state.m_prevTime = -1.0;
+        sh->performCalculations();
+    }
 }
 
 static CCSize getWindowFramebufferSize() {
@@ -460,36 +476,103 @@ bool Renderer::loadFFmpeg() {
         return false;
     }
 
-    skkbot2::log::info("[RENDER] hw probe: {}",
-                       hwProbeLine(probeHwFrames(m_ffDir)));
+    const HwProbe hwProbe = probeHwFrames(m_ffDir);
+    skkbot2::log::info("[RENDER] hw probe: {}", hwProbeLine(hwProbe));
 
     const char* kCurated[] = {
         "libx264",
         "libx265",
         "h264_nvenc",
         "hevc_nvenc",
+        "av1_nvenc",
         "h264_amf",
         "hevc_amf",
         "h264_qsv",
         "hevc_qsv",
+        "h264_mf",
+        "hevc_mf",
         "libsvtav1",
         "libvpx-vp9",
     };
+#ifdef GEODE_IS_WINDOWS
+    const GpuVendorPresence gpus = detectGpuVendors();
+    skkbot2::log::info(
+        "[RENDER] DXGI GPUs: queried={} nvidia={} amd={} intel={}",
+        gpus.queried ? 1 : 0, gpus.nvidia ? 1 : 0, gpus.amd ? 1 : 0, gpus.intel ? 1 : 0);
+    auto canProbeOpenCodec = [&](const AVCodec* codec, AVPixelFormat pixFmt, bool probeSendFrame) -> bool {
+        if (!codec) return false;
+        AVCodecContext* ctx = m_ff.avcodec_alloc_context3(codec);
+        if (!ctx) return false;
+        ctx->codec_id = codec->id;
+        ctx->width = 256;
+        ctx->height = 256;
+        ctx->pix_fmt = pixFmt;
+        ctx->time_base = AVRational{1, 60};
+        ctx->framerate = AVRational{60, 1};
+        ctx->bit_rate = 4000000;
+        clearLastFfLogMsg();
+        if (m_ff.av_log_set_level) m_ff.av_log_set_level(AV_LOG_QUIET);
+        int r = m_ff.avcodec_open2(ctx, codec, nullptr);
+        if (r >= 0 && probeSendFrame) {
+            if (AVFrame* pf = m_ff.av_frame_alloc()) {
+                pf->format = pixFmt;
+                pf->width = 256;
+                pf->height = 256;
+                if (m_ff.av_frame_get_buffer(pf, 32) >= 0) {
+                    const size_t yBytes = 256u * 256u;
+                    std::memset(pf->data[0], 16, yBytes);
+                    std::memset(pf->data[1], 128, yBytes / 2);
+                    pf->pts = 0;
+                    const int sret = m_ff.avcodec_send_frame(ctx, pf);
+                    if (sret < 0 && sret != AVERROR(EAGAIN)) {
+                        r = sret;
+                    }
+                }
+                m_ff.av_frame_free(&pf);
+            }
+        }
+        if (m_ff.av_log_set_level) m_ff.av_log_set_level(AV_LOG_INFO);
+        clearLastFfLogMsg();
+        m_ff.avcodec_free_context(&ctx);
+        return r >= 0;
+    };
+#endif
+
     m_encoderNames.clear();
     const AVCodec* c = nullptr;
     void* it = nullptr;
     while ((c = m_ff.av_codec_iterate(&it)) != nullptr) {
         if (m_ff.av_codec_is_encoder(c) && c->name) {
             const std::string n = c->name;
+            bool wanted = false;
             for (const char* want : kCurated) {
                 if (n == want) {
-                    m_encoderNames.push_back(n);
+                    wanted = true;
                     break;
                 }
             }
+            if (!wanted) continue;
+#ifdef GEODE_IS_WINDOWS
+            if (n.find("nvenc") != std::string::npos) {
+                if ((gpus.queried && !gpus.nvidia) || !hwProbe.cudaDriver) continue;
+                if (n == "av1_nvenc" && !canProbeOpenCodec(c, AV_PIX_FMT_NV12, false)) continue;
+            } else if (n.find("_amf") != std::string::npos) {
+                if (gpus.queried && !gpus.amd) continue;
+            } else if (n.find("_qsv") != std::string::npos) {
+                if (gpus.queried && !gpus.intel) continue;
+            } else if (n == "h264_mf" || n == "hevc_mf") {
+                if (!canProbeOpenCodec(c, AV_PIX_FMT_NV12, true)) continue;
+            }
+#endif
+            m_encoderNames.push_back(n);
         }
     }
-    skkbot2::log::info("[RENDER] {} encoder(s) available", m_encoderNames.size());
+    std::string encList;
+    for (size_t i = 0; i < m_encoderNames.size(); ++i) {
+        if (i > 0) encList += ", ";
+        encList += m_encoderNames[i];
+    }
+    skkbot2::log::info("[RENDER] {} encoder(s) available: [{}]", m_encoderNames.size(), encList);
     return true;
 }
 
@@ -520,9 +603,14 @@ bool Renderer::startEncoder(const std::string& outPath) {
     }
     std::string cname = mCodec->name ? mCodec->name : "";
     bool isNvenc = (cname.find("nvenc") != std::string::npos);
+    const bool isQsv = (cname.find("_qsv") != std::string::npos);
+    const bool isAmf = (cname.find("_amf") != std::string::npos);
+    const bool isMf = (cname.size() >= 3 && cname.compare(cname.size() - 3, 3, "_mf") == 0);
+    const bool isSvtAv1 = (cname == "libsvtav1");
 
     m_usingCudaZeroCopy = false;
     m_usingCudaTextureDirect = false;
+    static constexpr int kCudaTexPoolCount = 12;
 #ifdef GEODE_IS_WINDOWS
     if (isNvenc && m_cudaZeroCopy) {
         if (loadFfHw(m_ffDir, s_ffHw)) {
@@ -538,24 +626,31 @@ bool Renderer::startEncoder(const std::string& outPath) {
                     frames->initial_pool_size = RING_SIZE;
                     ret = s_ffHw.hwframe_ctx_init(m_hwFramesCtx);
                     if (ret >= 0) {
-                        AVHWDeviceContext* devCtx = reinterpret_cast<AVHWDeviceContext*>(m_hwDeviceCtx->data);
-                        AVCUDADeviceContext* cudaDev = reinterpret_cast<AVCUDADeviceContext*>(devCtx->hwctx);
-                        if (CudaInterop::get().initContext(cudaDev->cuda_ctx)) {
+                        AVHWDeviceContext* devCtx = reinterpret_cast<AVHWDeviceContext*>(m_hwFramesCtx ? m_hwDeviceCtx->data : nullptr);
+                        AVCUDADeviceContext* cudaDev = devCtx ? reinterpret_cast<AVCUDADeviceContext*>(devCtx->hwctx) : nullptr;
+                        if (cudaDev && CudaInterop::get().initContext(cudaDev->cuda_ctx)) {
                             bool regOk = false;
                             bool texDirect = false;
-                            if (CudaInterop::get().hasTextureInterop()) {
-                                bool texOk = CudaInterop::get().registerGlTexture(0, mCapture.yTex()) &&
-                                             CudaInterop::get().registerGlTexture(1, mCapture.uvTex());
+                            if (CudaInterop::get().hasTextureInterop() && mCapture.initCudaTextures(kCudaTexPoolCount)) {
+                                bool texOk = true;
+                                for (int s = 0; s < mCapture.cudaTexCount(); ++s) {
+                                    if (!CudaInterop::get().registerGlTexture(s * 2, mCapture.yTex(s)) ||
+                                        !CudaInterop::get().registerGlTexture(s * 2 + 1, mCapture.uvTex(s))) {
+                                        texOk = false;
+                                        break;
+                                    }
+                                }
                                 if (texOk) {
                                     regOk = true;
                                     texDirect = true;
-                                    skkbot2::log::info("[RENDER] CUDA texture-direct interop registered (Y={}, UV={})",
-                                                       mCapture.yTex(), mCapture.uvTex());
+                                    skkbot2::log::info("[RENDER] CUDA texture-direct interop registered ({} Y/UV pairs, zero PBO alloc)",
+                                                       mCapture.cudaTexCount());
                                 } else {
-                                    skkbot2::log::warn("[RENDER] CUDA texture registration failed, falling back to PBO interop");
+                                    skkbot2::log::warn("[RENDER] CUDA texture pool registration failed, falling back to PBO interop");
+                                    CudaInterop::get().unregisterAll();
                                 }
                             }
-                            if (!regOk) {
+                            if (!regOk && mCapture.initPbos()) {
                                 regOk = true;
                                 for (int s = 0; s < mCapture.pboCount(); ++s) {
                                     if (!CudaInterop::get().registerGlBuffer(s, mCapture.pboId(s))) {
@@ -565,15 +660,17 @@ bool Renderer::startEncoder(const std::string& outPath) {
                                 }
                             }
                             if (regOk) {
-                                for (size_t i = 0; i < RING_SIZE; ++i) {
-                                    mCudaFrames[i] = m_ff.av_frame_alloc();
+                                for (size_t i = 0; i < RING_SIZE + 2; ++i) {
+                                    if (AVFrame* f = m_ff.av_frame_alloc()) {
+                                        m_cudaFramePool.push_back(f);
+                                    }
                                 }
                                 m_usingCudaZeroCopy = true;
                                 m_usingCudaTextureDirect = texDirect;
                                 mCapture.setCudaMode(true);
                                 mCapture.setCudaTextureDirect(texDirect);
                                 skkbot2::log::info("[RENDER] CUDA Zero-Copy (GPU VRAM -> NVENC) initialized ({})",
-                                                   texDirect ? "texture-direct, no PBO readback" : "PBO copy");
+                                                   texDirect ? "multi-texture direct, no PBO readback" : "PBO copy");
                             } else {
                                 skkbot2::log::warn("[RENDER] CUDA interop registration failed - falling back to CPU readback");
                                 CudaInterop::get().destroy();
@@ -586,29 +683,47 @@ bool Renderer::startEncoder(const std::string& outPath) {
     }
 #endif
 
-    auto fillContext = [&](bool cbr) {
+    if (!m_usingCudaTextureDirect && !mCapture.initPbos()) {
+        m_error = "failed to initialize PBO capture buffers";
+        return false;
+    }
+
+    auto fillContext = [&](bool cbr, AVPixelFormat forcePixFmt = AV_PIX_FMT_NONE) {
         mCtx->codec_id = mCodec->id;
         mCtx->width = static_cast<int>(mWidth & ~1);
         mCtx->height = static_cast<int>(mHeight & ~1);
-        if (m_usingCudaZeroCopy) {
+        if (forcePixFmt != AV_PIX_FMT_NONE) {
+            mCtx->pix_fmt = forcePixFmt;
+        } else if (m_usingCudaZeroCopy) {
             mCtx->pix_fmt = AV_PIX_FMT_CUDA;
 #ifdef GEODE_IS_WINDOWS
             mCtx->hw_frames_ctx = s_ffHw.buffer_ref(m_hwFramesCtx);
 #endif
+        } else if (isSvtAv1) {
+            mCtx->pix_fmt = AV_PIX_FMT_YUV420P;
         } else {
             mCtx->pix_fmt = AV_PIX_FMT_NV12;
         }
         mCtx->time_base = AVRational{1, mFps};
         mCtx->framerate = AVRational{mFps, 1};
-        mCtx->max_b_frames = 0;
+        if (!isSvtAv1) {
+            mCtx->max_b_frames = 0;
+        }
         mCtx->gop_size = mFps;
         mCtx->bit_rate = static_cast<int64_t>(mBitrateMbps) * 1000000LL;
-        if (cbr) {
-            mCtx->rc_max_rate = mCtx->bit_rate;
-            mCtx->rc_buffer_size = static_cast<int>(mCtx->bit_rate);
-        } else {
-            mCtx->rc_max_rate = mCtx->bit_rate * 12 / 10;
-            mCtx->rc_buffer_size = static_cast<int>(mCtx->bit_rate);
+        if (isSvtAv1 && mCtx->bit_rate > 100000000LL) {
+            mCtx->bit_rate = 100000000LL;
+            skkbot2::log::warn("[RENDER] libsvtav1 bitrate clamped {} -> 100 Mbps (codec limit)",
+                               mBitrateMbps);
+        }
+        if (!isSvtAv1 && !isMf) {
+            if (cbr) {
+                mCtx->rc_max_rate = mCtx->bit_rate;
+                mCtx->rc_buffer_size = static_cast<int>(mCtx->bit_rate);
+            } else {
+                mCtx->rc_max_rate = mCtx->bit_rate * 12 / 10;
+                mCtx->rc_buffer_size = static_cast<int>(mCtx->bit_rate);
+            }
         }
         mCtx->color_primaries = AVCOL_PRI_BT709;
         mCtx->color_trc = AVCOL_TRC_BT709;
@@ -681,12 +796,10 @@ bool Renderer::startEncoder(const std::string& outPath) {
         if (!opened) {
             if (m_usingCudaZeroCopy) {
                 CudaInterop::get().destroy();
-                for (auto& f : mCudaFrames) {
-                    if (f) {
-                        m_ff.av_frame_free(&f);
-                        f = nullptr;
-                    }
+                for (auto* f : m_cudaFramePool) {
+                    if (f) m_ff.av_frame_free(&f);
                 }
+                m_cudaFramePool.clear();
 #ifdef GEODE_IS_WINDOWS
                 if (m_hwFramesCtx) {
                     s_ffHw.buffer_unref(&m_hwFramesCtx);
@@ -714,82 +827,28 @@ bool Renderer::startEncoder(const std::string& outPath) {
         }
     } else {
         auto applyCodecOpts = [&](AVDictionary** dict) {
-            const bool isQsv = cname.find("qsv") != std::string::npos;
-            const bool isAmf = cname.find("amf") != std::string::npos;
             if (isQsv) {
                 m_ff.av_dict_set(dict, "preset", "veryfast", 0);
                 m_ff.av_dict_set(dict, "async_depth", "4", 0);
             } else if (isAmf) {
                 m_ff.av_dict_set(dict, "quality", "speed", 0);
                 m_ff.av_dict_set(dict, "usage", "lowlatency", 0);
+            } else if (isSvtAv1) {
+                m_ff.av_dict_set(dict, "preset", "8", 0);
+            } else if (cname == "libvpx-vp9") {
+                m_ff.av_dict_set(dict, "deadline", "good", 0);
+                m_ff.av_dict_set(dict, "cpu-used", "4", 0);
+                m_ff.av_dict_set(dict, "row-mt", "1", 0);
+                m_ff.av_dict_set(dict, "threads", "8", 0);
             } else if (cname == "libx264" || cname == "libx265") {
                 m_ff.av_dict_set(dict, "preset", "veryfast", 0);
                 m_ff.av_dict_set(dict, "threads", "8", 0);
             }
         };
 
-        fillContext(false);
-        AVDictionary* opts = nullptr;
-        applyCodecOpts(&opts);
-        clearLastFfLogMsg();
-        ret = m_ff.avcodec_open2(mCtx, mCodec, &opts);
-        m_ff.av_dict_free(&opts);
-        if (ret < 0) {
-            AVDictionary* bareOpts = nullptr;
-            if (cname == "libx264" || cname == "libx265") {
-                m_ff.av_dict_set(&bareOpts, "threads", "8", 0);
-            }
-            clearLastFfLogMsg();
-            ret = m_ff.avcodec_open2(mCtx, mCodec, &bareOpts);
-            m_ff.av_dict_free(&bareOpts);
-        }
-        if (ret < 0) {
-            m_ff.avcodec_free_context(&mCtx);
-            mCtx = m_ff.avcodec_alloc_context3(mCodec);
-            if (!mCtx) {
-                m_error = "avcodec_alloc_context3 failed: " + m_encoderSel;
-                return false;
-            }
-            mCtx->codec_id = mCodec->id;
-            mCtx->width = static_cast<int>(mWidth & ~1);
-            mCtx->height = static_cast<int>(mHeight & ~1);
-            mCtx->pix_fmt = AV_PIX_FMT_YUV420P;
-            mCtx->time_base = AVRational{1, mFps};
-            mCtx->framerate = AVRational{mFps, 1};
-            mCtx->max_b_frames = 0;
-            mCtx->gop_size = mFps;
-            mCtx->bit_rate = static_cast<int64_t>(mBitrateMbps) * 1000000LL;
-            mCtx->rc_max_rate = mCtx->bit_rate * 12 / 10;
-            mCtx->rc_buffer_size = static_cast<int>(mCtx->bit_rate);
-            mCtx->color_primaries = AVCOL_PRI_BT709;
-            mCtx->color_trc = AVCOL_TRC_BT709;
-            mCtx->colorspace = AVCOL_SPC_BT709;
-            mCtx->color_range = AVCOL_RANGE_MPEG;
-            if (mFmt->oformat->flags & AVFMT_GLOBALHEADER) {
-                mCtx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-            }
-            AVDictionary* opts2 = nullptr;
-            applyCodecOpts(&opts2);
-            clearLastFfLogMsg();
-            ret = m_ff.avcodec_open2(mCtx, mCodec, &opts2);
-            m_ff.av_dict_free(&opts2);
-            if (ret < 0) {
-                AVDictionary* bareOpts2 = nullptr;
-                if (cname == "libx264" || cname == "libx265") {
-                    m_ff.av_dict_set(&bareOpts2, "threads", "8", 0);
-                }
-                clearLastFfLogMsg();
-                ret = m_ff.avcodec_open2(mCtx, mCodec, &bareOpts2);
-                m_ff.av_dict_free(&bareOpts2);
-            }
-            if (ret < 0) {
-                std::string ffMsg = getLastFfLogMsg();
-                std::string err = !ffMsg.empty() ? ffMsg : ffErrString(&m_ff, ret);
-                m_ff.avcodec_free_context(&mCtx);
-                mCtx = nullptr;
-                mCodec = nullptr;
-                m_error = "encoder failed to initialize: " + m_encoderSel + " (" + err + ")";
-                return false;
+        auto allocSwsIfNeeded = [&]() -> bool {
+            if (mCtx->pix_fmt != AV_PIX_FMT_YUV420P) {
+                return true;
             }
             m_sws = m_ff.sws_getContext(
                 static_cast<int>(mWidth), static_cast<int>(mHeight), AV_PIX_FMT_NV12,
@@ -813,9 +872,9 @@ bool Renderer::startEncoder(const std::string& outPath) {
             m_convFrame->format = AV_PIX_FMT_YUV420P;
             m_convFrame->width = static_cast<int>(mWidth);
             m_convFrame->height = static_cast<int>(mHeight);
-            ret = m_ff.av_frame_get_buffer(m_convFrame, 32);
-            if (ret < 0) {
-                m_error = "av_frame_get_buffer failed: " + ffErrString(&m_ff, ret);
+            const int bret = m_ff.av_frame_get_buffer(m_convFrame, 32);
+            if (bret < 0) {
+                m_error = "av_frame_get_buffer failed: " + ffErrString(&m_ff, bret);
                 m_ff.av_frame_free(&m_convFrame);
                 m_convFrame = nullptr;
                 m_ff.avcodec_free_context(&mCtx);
@@ -823,12 +882,94 @@ bool Renderer::startEncoder(const std::string& outPath) {
                 mCodec = nullptr;
                 return false;
             }
+            return true;
+        };
+
+#ifdef GEODE_IS_WINDOWS
+        if (isQsv && loadFfHw(m_ffDir, s_ffHw)) {
+            if (s_ffHw.hwdevice_ctx_create(&m_hwDeviceCtx, AV_HWDEVICE_TYPE_QSV, nullptr, nullptr, 0) < 0) {
+                m_hwDeviceCtx = nullptr;
+            }
+        }
+#endif
+
+        fillContext(false);
+#ifdef GEODE_IS_WINDOWS
+        if (isQsv && m_hwDeviceCtx) {
+            mCtx->hw_device_ctx = s_ffHw.buffer_ref(m_hwDeviceCtx);
+        }
+#endif
+        AVDictionary* opts = nullptr;
+        applyCodecOpts(&opts);
+        clearLastFfLogMsg();
+        ret = m_ff.avcodec_open2(mCtx, mCodec, &opts);
+        m_ff.av_dict_free(&opts);
+        std::string firstErr = ret < 0 ? getLastFfLogMsg() : std::string();
+        if (ret < 0) {
+            AVDictionary* bareOpts = nullptr;
+            if (cname == "libx264" || cname == "libx265") {
+                m_ff.av_dict_set(&bareOpts, "threads", "8", 0);
+            }
+            clearLastFfLogMsg();
+            ret = m_ff.avcodec_open2(mCtx, mCodec, &bareOpts);
+            m_ff.av_dict_free(&bareOpts);
+            if (ret < 0 && firstErr.empty()) {
+                firstErr = getLastFfLogMsg();
+            }
+        }
+        if (ret < 0 && !isQsv && !isAmf && !isMf && !isSvtAv1) {
+            m_ff.avcodec_free_context(&mCtx);
+            mCtx = m_ff.avcodec_alloc_context3(mCodec);
+            if (!mCtx) {
+                m_error = "avcodec_alloc_context3 failed: " + m_encoderSel;
+                return false;
+            }
+            fillContext(false, AV_PIX_FMT_YUV420P);
+            AVDictionary* opts2 = nullptr;
+            applyCodecOpts(&opts2);
+            clearLastFfLogMsg();
+            ret = m_ff.avcodec_open2(mCtx, mCodec, &opts2);
+            m_ff.av_dict_free(&opts2);
+            if (ret < 0) {
+                AVDictionary* bareOpts2 = nullptr;
+                if (cname == "libx264" || cname == "libx265") {
+                    m_ff.av_dict_set(&bareOpts2, "threads", "8", 0);
+                }
+                clearLastFfLogMsg();
+                ret = m_ff.avcodec_open2(mCtx, mCodec, &bareOpts2);
+                m_ff.av_dict_free(&bareOpts2);
+            }
+        }
+        if (ret < 0) {
+            std::string ffMsg = getLastFfLogMsg();
+            if (ffMsg.empty()) ffMsg = firstErr;
+            std::string err = !ffMsg.empty() ? ffMsg : ffErrString(&m_ff, ret);
+            if (isQsv) {
+                err += " [Intel GPU / QSV driver required]";
+            } else if (isAmf) {
+                err += " [AMD GPU / AMF driver required]";
+            }
+            m_ff.avcodec_free_context(&mCtx);
+            mCtx = nullptr;
+            mCodec = nullptr;
+#ifdef GEODE_IS_WINDOWS
+            if (m_hwDeviceCtx) {
+                s_ffHw.buffer_unref(&m_hwDeviceCtx);
+                m_hwDeviceCtx = nullptr;
+            }
+#endif
+            m_error = "encoder failed to initialize: " + m_encoderSel + " (" + err + ")";
+            return false;
+        }
+        if (!allocSwsIfNeeded()) {
+            return false;
         }
     }
-    mUsingNvenc = (cname.find("nvenc") != std::string::npos);
+    const bool isHwCodec = isNvenc || isQsv || isAmf || isMf;
+    mUsingNvenc = isHwCodec;
     m_encoderUsed = cname;
     skkbot2::log::info("[RENDER] encoder: {} ({})", m_encoderUsed,
-                       mUsingNvenc ? "hardware" : "software");
+                       isHwCodec ? "hardware" : "software");
 
     AVStream* vs = m_ff.avformat_new_stream(mFmt, mCodec);
     if (!vs) {
@@ -948,8 +1089,7 @@ void Renderer::encodeOneFrame(const uint8_t* nv12, int64_t pts, bool alreadyOwne
         return;
     }
     const double copyT0 = nowS();
-    if (alreadyOwned) {
-    } else if (f->linesize[0] == static_cast<int>(mWidth) &&
+    if (f->linesize[0] == static_cast<int>(mWidth) &&
         f->linesize[1] == static_cast<int>(mWidth)) {
         std::memcpy(f->data[0], nv12, ySize);
         std::memcpy(f->data[1], nv12 + ySize, ySize / 2);
@@ -979,6 +1119,10 @@ void Renderer::encodeOneFrame(const uint8_t* nv12, int64_t pts, bool alreadyOwne
 
     AVFrame* sendF = f;
     if (m_sws && m_convFrame) {
+        if (m_ff.av_frame_make_writable(m_convFrame) < 0) {
+            skkbot2::log::error("[RENDER] av_frame_make_writable(convFrame) failed — frame dropped");
+            return;
+        }
         const double swsT0 = nowS();
         m_ff.sws_scale(m_sws,
                        reinterpret_cast<const uint8_t* const*>(f->data),
@@ -1071,6 +1215,10 @@ void Renderer::encodeCudaFrame(AVFrame* hwFrame, int64_t pts, int slot) {
     mEncodedFrames.fetch_add(1, std::memory_order_release);
 
     m_ff.av_frame_unref(hwFrame);
+    {
+        std::lock_guard lk(m_qMu);
+        m_cudaFramePool.push_back(hwFrame);
+    }
 }
 
 void Renderer::flush() {
@@ -1153,11 +1301,12 @@ void Renderer::freeEncoder() {
             f = nullptr;
         }
     }
-    for (auto& f : mCudaFrames) {
-        if (f) {
-            m_ff.av_frame_free(&f);
-            f = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(m_qMu);
+        for (AVFrame* f : m_cudaFramePool) {
+            if (f) m_ff.av_frame_free(&f);
         }
+        m_cudaFramePool.clear();
     }
     if (mFmt) {
         if (mFmt->pb) {
@@ -1321,6 +1470,13 @@ bool Renderer::setupAudioStream() {
     m_audioPackets = 0;
     m_audioAccum.clear();
     m_audioFadeDiag = 0;
+    m_lastAudioBlockPts = -1;
+    m_lastAudioBlockHash = 0;
+    m_lastAudioBlockHashValid = false;
+    m_audioBlockAnomalyCount = 0;
+    m_audioBlockDiagCount = 0;
+    m_muxAudioPkts = 0;
+    m_muxAudioErrs = 0;
     skkbot2::log::info(
         "[RENDER] audio stream: {} @ {} kbps, {} Hz x {} ch ({} fps codec) "
         "fade: in={:.1f}s out={:.1f}s",
@@ -1449,11 +1605,22 @@ void Renderer::logAvSync(GJBaseGameLayer* layer) {
             ? "  << audio kick was UNKNOWN and the deferred restart fired"
             : "  << audio kick UNKNOWN, deferred restart never fired";
     }
+    const double trackT = musicPositionSeconds();
+    const double fmodT = ac.fmodTime();
+    const double pumpedT = ac.sampleRate() > 0
+                               ? static_cast<double>(ac.pumpedSamples()) / ac.sampleRate()
+                               : 0.0;
+    const double dspT = ac.sampleRate() > 0
+                            ? static_cast<double>(ac.dspSamplesProduced()) / ac.sampleRate()
+                            : 0.0;
+    const double encT = ac.time();
     skkbot2::log::info(
         "[RENDER] av-sync: video={:.3f}s sim={:+.3f}s audio={:.3f}s "
-        "mixer={:.3f}s preroll={:.3f}s drift(audio-video)={:+.3f}s "
-        "drift(sim-video)={:+.3f}s content={:.3f}x{}", videoT, simT, audioT,
-        mixT, pre, drift, simT - videoT, contentSpeed, contentNote);
+        "mixer={:.3f}s preroll={:.3f}s track={:.3f}s fmodT={:.3f}s "
+        "pumped={:.3f}s dsp={:.3f}s(cb={}) encT={:.3f}s "
+        "drift(audio-video)={:+.3f}s drift(sim-video)={:+.3f}s content={:.3f}x{}",
+        videoT, simT, audioT, mixT, pre, trackT, fmodT, pumpedT, dspT,
+        ac.dspCallbackCount(), encT, drift, simT - videoT, contentSpeed, contentNote);
     if (std::abs(drift) > 0.25) {
         skkbot2::log::warn(
             "[RENDER] av-sync: audio and video drifted apart by {:+.3f}s at "
@@ -1486,6 +1653,44 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
     const int frameSize =
         m_audioCtx->frame_size > 0 ? m_audioCtx->frame_size : 1024;
 
+    {
+        uint64_t h = 1469598103934665603ull;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(block);
+        const size_t nbytes = static_cast<size_t>(frameSize) * 2 * sizeof(float);
+        for (size_t i = 0; i < nbytes; ++i) {
+            h ^= bytes[i];
+            h *= 1099511628211ull;
+        }
+        float peak = 0.0f;
+        for (int i = 0; i < frameSize * 2; ++i) {
+            const float a = std::abs(block[i]);
+            if (a > peak) peak = a;
+        }
+        if (m_audioBlockDiagCount < 5) {
+            ++m_audioBlockDiagCount;
+            skkbot2::log::info(
+                "[RENDER] audio-block #{}: pts={} t={:.3f}s frameSize={} peak={:.4f} hash={:016x}",
+                m_audioBlockDiagCount, pts,
+                m_audioSampleRate > 0 ? static_cast<double>(pts) / m_audioSampleRate : 0.0,
+                frameSize, peak, h);
+        }
+        const bool sameHash = m_lastAudioBlockHashValid && h == m_lastAudioBlockHash && peak > 1e-6f;
+        const bool badPts = m_lastAudioBlockPts >= 0 && pts != m_lastAudioBlockPts + frameSize;
+        if ((sameHash || badPts) && m_audioBlockAnomalyCount < 50) {
+            ++m_audioBlockAnomalyCount;
+            skkbot2::log::warn(
+                "[RENDER] audio-block anomaly #{}: pts={} expected={} sameHash={} "
+                "peak={:.4f} hash={:016x} prevHash={:016x} frameSize={} t={:.3f}s",
+                m_audioBlockAnomalyCount, pts,
+                m_lastAudioBlockPts >= 0 ? m_lastAudioBlockPts + frameSize : -1,
+                sameHash ? 1 : 0, peak, h, m_lastAudioBlockHash, frameSize,
+                m_audioSampleRate > 0 ? static_cast<double>(pts) / m_audioSampleRate : 0.0);
+        }
+        m_lastAudioBlockPts = pts;
+        m_lastAudioBlockHash = h;
+        m_lastAudioBlockHashValid = true;
+    }
+
     double gain = 1.0;
     if (m_audioFadeInSec > 0.0 && m_audioSampleRate > 0) {
         const double t = static_cast<double>(pts) / m_audioSampleRate;
@@ -1513,6 +1718,16 @@ void Renderer::writeAudioBlock(const float* block, int64_t pts) {
             m_audioCtx ? static_cast<int>(m_audioCtx->sample_fmt) : -1);
         ++m_audioFadeDiag;
     }
+
+    if (m_ff.av_frame_make_writable) {
+        const int mw = m_ff.av_frame_make_writable(m_audioFrame);
+        if (mw < 0) {
+            skkbot2::log::error("[RENDER] audio av_frame_make_writable: {}",
+                                ffErrString(&m_ff, mw));
+            return;
+        }
+    }
+    m_audioFrame->nb_samples = frameSize;
 
     if (m_audioCtx->sample_fmt == AV_SAMPLE_FMT_FLT) {
         if (gainF != 1.0f) {
@@ -1594,6 +1809,11 @@ void Renderer::freeAudio() {
     m_audioCodec = nullptr;
     m_audioStream = nullptr;
     m_audioAccum.clear();
+    m_lastAudioBlockPts = -1;
+    m_lastAudioBlockHash = 0;
+    m_lastAudioBlockHashValid = false;
+    m_audioBlockAnomalyCount = 0;
+    m_audioBlockDiagCount = 0;
 }
 
 bool Renderer::begin(PlayLayer* layer) {
@@ -1695,6 +1915,8 @@ bool Renderer::begin(PlayLayer* layer) {
 
     m_audioKickUnknown = false;
     m_audioKickResolved = false;
+    m_shakeDiagCount = 0;
+    m_shakeActiveFrames = 0;
     m_avSyncHasPrev = false;
     m_avSyncPrevPts = -1;
     m_avSyncPrevSim = 0.0;
@@ -1724,12 +1946,23 @@ if (pl->m_musicPrepared) {
             }
         }
     } else {
+            const int musicId = getLastMusicId();
             bool haveChannel = false;
+            bool wasPaused0 = false;
             if (auto* engine0 = FMODAudioEngine::get()) {
-                if (FMOD::Channel* chan0 = engine0->getActiveMusicChannel(0)) {
+                FMOD::Channel* chan0 = nullptr;
+                if (musicId >= 0) {
+                    const int cid = engine0->getMusicChannelID(musicId);
+                    if (cid >= 0) chan0 = engine0->channelForChannelID(cid);
+                }
+                if (!chan0) chan0 = engine0->getActiveMusicChannel(0);
+                if (chan0) {
                     bool playing0 = false;
                     haveChannel = chan0->isPlaying(&playing0) == FMOD_OK &&
                                   playing0;
+                    if (haveChannel) {
+                        (void)chan0->getPaused(&wasPaused0);
+                    }
                 }
             }
             if (!haveChannel) {
@@ -1741,25 +1974,38 @@ if (pl->m_musicPrepared) {
                                    "armed");
             } else {
                 auto* engine = FMODAudioEngine::get();
+                const int useMusicId = musicId >= 0 ? musicId : 0;
                 const double songOffset = pl->m_levelSettings
                     ? pl->m_levelSettings->m_songOffset : 0.0;
                 const unsigned int target = static_cast<unsigned int>(
                     std::max(0.0,
                              (songOffset + pl->m_gameState.m_levelTime) * 1000.0));
                 skkbot2::log::info(
-                    "[RENDER] audio kick: song not prepared but the live music "
-                    "channel is paused at the pre-render position - NOT "
-                    "restarting; seeking the channel to {}ms (songOffset "
+                    "[RENDER] audio kick: song not prepared, live music "
+                    "channel id={} paused={} - seeking to {}ms (songOffset "
                     "{:.1f} + levelTime {:.3f})",
+                    useMusicId, wasPaused0 ? 1 : 0,
                     target, songOffset, pl->m_gameState.m_levelTime);
-                engine->setMusicTimeMS(target, false, 0);
+                m_internalMusicSeek = true;
+                engine->setMusicTimeMS(target, false, useMusicId);
+                m_internalMusicSeek = false;
             }
         }
     } else {
         skkbot2::log::info("[RENDER] audio kick: no PlayLayer");
     }
 
-    mCapture.init(mWidth, mHeight);
+    if (!mCapture.init(mWidth, mHeight, true)) {
+        m_error = "capture FBO/shaders initialization failed";
+        skkbot2::log::error("[RENDER] start failed: {}", m_error);
+        if (m_audioEnabled) {
+            AudioCapture::get().detach();
+            m_audioEnabled = false;
+        }
+        mCapture.destroy();
+        disarmMusicRestart();
+        return false;
+    }
 
     if (!startEncoder(outPath)) {
         skkbot2::log::error("[RENDER] start failed: {}", m_error);
@@ -1774,7 +2020,6 @@ if (pl->m_musicPrepared) {
 
 
     {
-        diagViewState("begin", 100);
         skkbot2::log::info("[RENDER] capture targets {}x{} (view armed "
                            "silicate-style on next render frame)", mWidth, mHeight);
     }
@@ -1809,6 +2054,10 @@ if (pl->m_musicPrepared) {
     m_pendingPts = -1;
     m_pendingFadeOut = 1.0f;
     m_renderStartWall = nowS();
+    mPausedWallSecs = 0.0;
+    mPauseStartWall = 0.0;
+    mLevelPaused = (!layer || layer->m_isPaused);
+    m_pauseLogged = false;
     m_driveCalls = 0;
     m_stepCount = 0;
     m_grabFailTotal = 0;
@@ -1874,6 +2123,17 @@ if (pl->m_musicPrepared) {
     mCapturedFrames.store(0);
     mEncodedFrames.store(0);
     disableVsyncForRender();
+    if (auto* director = cocos2d::CCDirector::sharedDirector()) {
+        m_savedAnimInterval = director->getAnimationInterval();
+        m_animIntervalSaved = true;
+        m_animIntervalPaused = false;
+        director->setAnimationInterval(1.0 / 10000.0);
+        skkbot2::log::info("[RENDER] animationInterval uncapped -> 1/10000 (prior {:.6f}s)",
+                           m_savedAnimInterval);
+    }
+#ifdef GEODE_IS_WINDOWS
+    m_timerPeriodActive = (timeBeginPeriod(1) == TIMERR_NOERROR);
+#endif
 
     m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
     {
@@ -1919,58 +2179,96 @@ bool Renderer::ringFull() {
     return (m_wr + 1) % RING_SIZE == m_rd;
 }
 
+bool Renderer::waitForRingSpace(int timeoutMs) {
+    if (!mRecording.load()) return false;
+    std::unique_lock lk(m_qMu);
+    if ((m_wr + 1) % RING_SIZE != m_rd || m_qClosed) {
+        return !m_qClosed && mRecording.load();
+    }
+    return m_qCv.wait_for(lk, std::chrono::milliseconds(std::max(1, timeoutMs)), [this] {
+        return m_qClosed || !mRecording.load() || (m_wr + 1) % RING_SIZE != m_rd;
+    });
+}
+
+void Renderer::setPausedAnimInterval(bool paused) {
+    if (!m_animIntervalSaved || m_animIntervalPaused == paused) {
+        return;
+    }
+    m_animIntervalPaused = paused;
+    if (auto* director = cocos2d::CCDirector::sharedDirector()) {
+        if (paused) {
+            director->setAnimationInterval(m_savedAnimInterval > 0.0 ? m_savedAnimInterval : (1.0 / 60.0));
+        } else {
+            director->setAnimationInterval(1.0 / 10000.0);
+        }
+    }
+}
+
 void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
 #ifdef GEODE_IS_WINDOWS
     if (m_usingCudaZeroCopy) {
         const bool texDirect = m_usingCudaZeroCopy && m_usingCudaTextureDirect && frame.cudaTextureDirect;
-        if (frame.slot >= 0 || texDirect) {
-            std::lock_guard lk(m_qMu);
-            AVFrame* hwFrame = mCudaFrames[m_wr];
-            if (!hwFrame) {
-                mCudaFrames[m_wr] = m_ff.av_frame_alloc();
-                hwFrame = mCudaFrames[m_wr];
-            }
-            int r = s_ffHw.hwframe_get_buffer(m_hwFramesCtx, hwFrame, 0);
-            if (r >= 0) {
-                bool ok = false;
-                const double cudaCopyT0 = nowS();
-                if (texDirect) {
-                    ok = CudaInterop::get().copyGlTexturesToNv12(
-                        0, 1,
-                        reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
-                        hwFrame->linesize[0],
-                        reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
-                        hwFrame->linesize[1],
-                        mWidth, mHeight);
-                } else {
-                    ok = CudaInterop::get().copyGlBufferToNv12(
-                        frame.slot,
-                        reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
-                        hwFrame->linesize[0],
-                        reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
-                        hwFrame->linesize[1],
-                        mWidth, mHeight);
+        if (frame.slot >= 0) {
+            AVFrame* hwFrame = nullptr;
+            {
+                std::lock_guard lk(m_qMu);
+                if (!m_cudaFramePool.empty()) {
+                    hwFrame = m_cudaFramePool.back();
+                    m_cudaFramePool.pop_back();
                 }
-                m_encCudaCopyMs += (nowS() - cudaCopyT0) * 1e3;
-                ++m_encCudaFrames;
-                if (ok) {
-                    m_ring[m_wr] = RingEntry{nullptr, frame.slot, false, hwFrame};
-                    m_ringPts[m_wr] = pts;
-                    m_wr = (m_wr + 1) % RING_SIZE;
-                    m_qCv.notify_one();
-                    return;
-                } else {
+            }
+            if (!hwFrame) {
+                hwFrame = m_ff.av_frame_alloc();
+            }
+            if (hwFrame) {
+                int r = s_ffHw.hwframe_get_buffer(m_hwFramesCtx, hwFrame, 0);
+                if (r >= 0) {
+                    bool ok = false;
+                    const double cudaCopyT0 = nowS();
+                    if (texDirect) {
+                        ok = CudaInterop::get().copyGlTexturesToNv12(
+                            frame.slot * 2, frame.slot * 2 + 1,
+                            reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
+                            hwFrame->linesize[0],
+                            reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
+                            hwFrame->linesize[1],
+                            mWidth, mHeight);
+                    } else {
+                        ok = CudaInterop::get().copyGlBufferToNv12(
+                            frame.slot,
+                            reinterpret_cast<CUdeviceptr>(hwFrame->data[0]),
+                            hwFrame->linesize[0],
+                            reinterpret_cast<CUdeviceptr>(hwFrame->data[1]),
+                            hwFrame->linesize[1],
+                            mWidth, mHeight);
+                    }
+                    m_encCudaCopyMs += (nowS() - cudaCopyT0) * 1e3;
+                    ++m_encCudaFrames;
+                    if (ok) {
+                        {
+                            std::lock_guard lk(m_qMu);
+                            m_ring[m_wr] = RingEntry{nullptr, texDirect ? -1 : frame.slot, false, hwFrame};
+                            m_ringPts[m_wr] = pts;
+                            m_wr = (m_wr + 1) % RING_SIZE;
+                        }
+                        m_qCv.notify_one();
+                        return;
+                    }
                     skkbot2::log::error("[RENDER] CUDA NV12 copy failed (texDirect={} slot={})",
                                         texDirect, frame.slot);
-                    if (frame.slot >= 0) mCapture.releaseSlot(frame.slot);
+                    if (!texDirect && frame.slot >= 0) mCapture.releaseSlot(frame.slot);
                     m_ff.av_frame_unref(hwFrame);
+                } else {
+                    if (!texDirect && frame.slot >= 0) mCapture.releaseSlot(frame.slot);
+                    skkbot2::log::warn("[RENDER] hwframe_get_buffer failed: {}", r);
                 }
-            } else {
-                if (frame.slot >= 0) mCapture.releaseSlot(frame.slot);
-                skkbot2::log::warn("[RENDER] hwframe_get_buffer failed: {}", r);
+                {
+                    std::lock_guard lk(m_qMu);
+                    m_cudaFramePool.push_back(hwFrame);
+                }
             }
         }
-        if (frame.slot < 0 && !frame.data) {
+        if ((texDirect || frame.slot < 0) && !frame.data) {
             return;
         }
     }
@@ -2111,10 +2409,23 @@ void Renderer::muxThreadMain() {
             AVPacket* pkt = batch[readIdx];
             if (!pkt) continue;
             if (mFmt) {
+                const bool isAudioPkt = m_audioStream && pkt->stream_index == m_audioStream->index;
+                const int64_t pktPts = pkt->pts;
+                const int64_t pktDts = pkt->dts;
+                const int64_t pktDur = pkt->duration;
+                const int pktSize = pkt->size;
                 int wret = m_ff.av_interleaved_write_frame(mFmt, pkt);
                 if (wret < 0) {
-                    skkbot2::log::error("[RENDER] mux write_frame: {}",
-                                        ffErrString(&m_ff, wret));
+                    if (isAudioPkt) ++m_muxAudioErrs;
+                    skkbot2::log::error("[RENDER] mux write_frame(stream={}): {}",
+                                        pkt->stream_index, ffErrString(&m_ff, wret));
+                } else if (isAudioPkt) {
+                    ++m_muxAudioPkts;
+                    if (m_muxAudioPkts <= 3) {
+                        skkbot2::log::info(
+                            "[RENDER] mux audio pkt #{}: idx={} pts={} dts={} dur={} size={}",
+                            m_muxAudioPkts, m_audioStream->index, pktPts, pktDts, pktDur, pktSize);
+                    }
                 }
             }
             m_ff.av_packet_unref(pkt);
@@ -2146,6 +2457,14 @@ void Renderer::drive(GJBaseGameLayer* layer,
 
     int produced = 0;
     for (int k = 0; k < m_batchLimit; ++k) {
+        if (m_pendingFrame) {
+            if (!onFrameDraw()) {
+                ++mBatchStopDraw;
+                break;
+            }
+            ++produced;
+            continue;
+        }
         if (!driveOneFrame(layer, stepOne)) {
             ++mBatchStopDrive;
             break;
@@ -2377,7 +2696,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         const double songOffset = pl->m_levelSettings ? pl->m_levelSettings->m_songOffset : 0.0;
         const double expectedTrack = std::max(0.0, m_audioAnchor + songOffset);
         if ((m_audioKickResolved && !pendingRestart) ||
-            (trackPos >= 0.0 && trackPos > expectedTrack + 0.01)) {
+            (trackPos >= 0.0 && !pendingRestart && std::abs(trackPos - expectedTrack) > 0.02)) {
             if (auto* engine = FMODAudioEngine::get()) {
                 const int musicId = getLastMusicId();
                 if (musicId >= 0) {
@@ -2388,6 +2707,31 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                 }
             }
             trackPos = expectedTrack;
+        }
+        if (m_audioEnabled && !pendingRestart) {
+            unpauseRenderAudio("frame0", true);
+            if (auto* engine = FMODAudioEngine::get()) {
+                const int musicId = getLastMusicId();
+                FMOD::Channel* chan = nullptr;
+                if (musicId >= 0) {
+                    const int cid = engine->getMusicChannelID(musicId);
+                    if (cid >= 0) chan = engine->channelForChannelID(cid);
+                }
+                if (!chan) chan = engine->getActiveMusicChannel(0);
+                bool playing = false;
+                if (!(chan && chan->isPlaying(&playing) == FMOD_OK && playing) && musicId >= 0) {
+                    const unsigned int targetMs = static_cast<unsigned int>(expectedTrack * 1000.0);
+                    m_internalMusicSeek = true;
+                    engine->startMusic(0, 0, 0, 0, false, musicId, false, false);
+                    engine->setMusicTimeMS(targetMs, false, musicId);
+                    m_internalMusicSeek = false;
+                    unpauseRenderAudio("frame0-restart", true);
+                    trackPos = expectedTrack;
+                    skkbot2::log::info(
+                        "[RENDER] audio channel restarted at frameIndex=0 (musicID={}, target={}ms)",
+                        musicId, targetMs);
+                }
+            }
         }
         AudioCapture::get().anchorAt(m_audioAnchor,
                                      trackPos < 0.0 ? 0.0 : trackPos);
@@ -2459,6 +2803,25 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         mFrameTicksMax = ticksThisFrame;
     }
     mLastFramed = after;
+
+    if (pl->m_gameState.m_cameraShakeEnabled || pl->m_gameState.m_cameraShakeDuration > 0.0f) {
+        ++m_shakeActiveFrames;
+        if (m_shakeDiagCount < 25) {
+            ++m_shakeDiagCount;
+            const auto objPos = pl->m_objectLayer ? pl->m_objectLayer->getPosition() : cocos2d::CCPointZero;
+            skkbot2::log::info(
+                "[RENDER] shake-diag #{}: pts={} lt={:.4f} enabled={} dur={:.4f} str={:.3f} iv={:.4f} off=({:.3f},{:.3f}) skip={} objPos=({:.2f},{:.2f})",
+                m_shakeDiagCount, frameIndex, pl->m_gameState.m_levelTime,
+                pl->m_gameState.m_cameraShakeEnabled ? 1 : 0,
+                pl->m_gameState.m_cameraShakeDuration,
+                pl->m_gameState.m_cameraShakeStrength,
+                pl->m_gameState.m_cameraShakeInterval,
+                pl->m_gameState.m_cameraShakeOffset.x,
+                pl->m_gameState.m_cameraShakeOffset.y,
+                pl->m_skipCameraShake ? 1 : 0,
+                objPos.x, objPos.y);
+        }
+    }
 
     mLastPts = frameIndex;
     m_pendingPts = frameIndex;
@@ -2616,7 +2979,9 @@ void Renderer::noteStage(double seconds, Stage which) {
 
 void Renderer::drawPreview() {
     StageTimer previewTimer(&m_stageMs[static_cast<int>(Stage::Preview)]);
-    mCapture.displayPreview(m_windowW, m_windowH, m_fastRender);
+    const float w = m_windowFbW > 0.0f ? m_windowFbW : m_windowW;
+    const float h = m_windowFbH > 0.0f ? m_windowFbH : m_windowH;
+    mCapture.displayPreview(w, h, m_fastRender);
 }
 
 void Renderer::restoreViewForPauseMenu() {
@@ -2714,8 +3079,14 @@ void Renderer::stop() {
         mBatchStopDraw,
         m_audioPackets > 0
             ? (std::string(" audio=") + std::to_string(m_audioPackets) +
-               "pk (" + m_audioCodecUsed + ")")
+               "pk (" + m_audioCodecUsed + ", mux=" + std::to_string(m_muxAudioPkts) +
+               ", err=" + std::to_string(m_muxAudioErrs) +
+               ", anom=" + std::to_string(m_audioBlockAnomalyCount) + ")")
             : std::string(" audio=off"));
+    if (m_shakeActiveFrames > 0) {
+        skkbot2::log::info("[RENDER] shake summary: activeFrames={}/{}",
+                           m_shakeActiveFrames, mCapturedFrames.load());
+    }
     skkbot2::log::info(
         "[RENDER] batch stops: drive={} ringFull={} pboGate={} paused={} "
         "pending={} warmup={} rewind={} levelDone={} stall={} other={} "
@@ -2827,8 +3198,19 @@ void Renderer::stop() {
     restoreView();
     restoreVsyncAfterRender();
     if (auto* director = cocos2d::CCDirector::sharedDirector()) {
+        if (m_animIntervalSaved) {
+            director->setAnimationInterval(m_savedAnimInterval > 0.0 ? m_savedAnimInterval : (1.0 / 60.0));
+            m_animIntervalSaved = false;
+            m_animIntervalPaused = false;
+        }
         director->setNextDeltaTimeZero(true);
     }
+#ifdef GEODE_IS_WINDOWS
+    if (m_timerPeriodActive) {
+        timeEndPeriod(1);
+        m_timerPeriodActive = false;
+    }
+#endif
     skkbot2::log::info("[RENDER] view restored {}x{}", m_windowW, m_windowH);
 }
 

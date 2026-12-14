@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 
 using namespace geode::prelude;
@@ -554,12 +555,17 @@ bool sectionHeading(ImDrawList* draw, ImVec2 origin, float width, float y,
     const float rowY = y;
     const float hitH = 20.0f * k * scale;
     const float hitY = rowY - 1.0f * k * scale;
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, hitY));
+    const ImVec2 hitMin(origin.x, hitY);
+    const ImVec2 hitMax(origin.x + width, hitY + hitH);
+    const ImVec2 clipMin = draw->GetClipRectMin();
+    const ImVec2 clipMax = draw->GetClipRectMax();
+    const bool visibleInClip = (hitMin.y >= clipMin.y - 1.0f && hitMax.y <= clipMax.y + 1.0f);
+    ImGui::SetCursorScreenPos(hitMin);
     const std::string btnId = std::string("##beta_section_head_") + idStr;
     ImGui::InvisibleButton(btnId.c_str(), ImVec2(width, hitH));
-    const bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    const bool clicked = visibleInClip && ImGui::IsItemClicked(ImGuiMouseButton_Left);
     if (clicked) dropdownOpenId() = 0;
-    const bool hovered = ImGui::IsItemHovered();
+    const bool hovered = visibleInClip && ImGui::IsItemHovered();
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
     const ImGuiID hkey = ImGui::GetID(btnId.c_str());
@@ -1965,35 +1971,17 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         const bool blocked = state().searchVisible;
         const float fillT = anim01(ImGui::GetID("##hb_rows"),
                                    boxOn ? 1.0f : 0.0f, 11.0f);
-        float gHbA = 0.0f, gTrA = 0.0f, gLmA = 0.0f;
+        float gHbA = 0.0f, gTrA = 0.0f;
         const float hbH = rowChannels("##hb_hl", boxOn, lx, lx + leftW, y, k,
                                       gHbA, true,
                                       5.0f);
         if (fillT <= 0.001f) {
-            const float trajTop = y + 50.0f * k;
-            const float lmTop = y + 100.0f * k;
-            const float trH = rowChannels("##traj_hl", engine->showTrajectory,
-                                          lx, lx + leftW, trajTop, k, gTrA);
-            const float lmH = rowChannels("##lm_hl", engine->layoutMode,
-                                          lx, lx + leftW, lmTop, k, gLmA);
-            const float topArr[3] = { y, trajTop, lmTop };
-            const float hovArr[3] = { hbH, trH, lmH };
-            const float actArr[3] = { gHbA, gTrA, gLmA };
-            const bool lit[3] = {
-                hbH > 0.001f || gHbA > 0.001f,
-                trH > 0.001f || gTrA > 0.001f,
-                lmH > 0.001f || gLmA > 0.001f,
-            };
-            int first = -1, last = -1;
-            for (int i = 0; i < 3; ++i) {
-                if (lit[i]) { last = i; if (first < 0) first = i; }
-            }
-            if (first >= 0) {
-                drawStripRun(draw, lx, lx + leftW, k, topArr + first,
-                             hovArr + first, actArr + first,
-                             last - first + 1,
-                             first == 0,
-                             last == 2);
+            if (hbH > 0.001f || gHbA > 0.001f) {
+                const float tops[1] = { y };
+                const float hov[1] = { hbH };
+                const float act[1] = { gHbA };
+                drawStripRun(draw, lx, lx + leftW, k, tops, hov, act, 1,
+                             true, false);
             }
         } else if (hbH > 0.001f || gHbA > 0.001f) {
             const float tops[1] = { y };
@@ -2048,6 +2036,10 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
 
     y += 10.0f * k;
 
+    float trajRowTopForLm = 0.0f;
+    float trajHvForLm = 0.0f;
+    float trajAcForLm = 0.0f;
+    bool trajDrawnInCollapsedPair = false;
     {
         const bool trajOn = engine->showTrajectory;
         const bool blocked = state().searchVisible;
@@ -2062,34 +2054,17 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         const float tgGap2 = 17.0f * k;
 
         {
-            float gTra2A = 0.0f, gLm2A = 0.0f;
+            float gTra2A = 0.0f;
             const float trajH2 = rowChannels("##traj_hl", trajOn,
                                              lx, lx + leftW, y, k, gTra2A);
-            const float lmH2 = rowChannels("##lm_hl", engine->layoutMode,
-                                           lx, lx + leftW, y + 50.0f * k, k,
-                                           gLm2A);
             const float fillT2 = anim01(ImGui::GetID("##hb_rows"),
                                         engine->showHitboxes ? 1.0f : 0.0f,
                                         11.0f);
-            const bool trajIsTop = fillT2 > 0.5f;
-            const bool drawnInTrio = fillT2 <= 0.001f;
-            const float topArr2[2] = { y, y + 50.0f * k };
-            const float hovArr2[2] = { trajH2, lmH2 };
-            const float actArr2[2] = { gTra2A, gLm2A };
-            const bool trajLit = trajH2 > 0.001f || gTra2A > 0.001f;
-            const bool lmLit = lmH2 > 0.001f || gLm2A > 0.001f;
-            if (!drawnInTrio && trajLit && lmLit) {
-                drawStripRun(draw, lx, lx + leftW, k, topArr2, hovArr2, actArr2,
-                             2, trajIsTop,
-                             true);
-            } else if (!drawnInTrio && trajLit) {
-                drawStripRun(draw, lx, lx + leftW, k, topArr2, hovArr2, actArr2,
-                             1, trajIsTop, false);
-            } else if (!drawnInTrio && lmLit) {
-                drawStripRun(draw, lx, lx + leftW, k, topArr2 + 1,
-                             hovArr2 + 1, actArr2 + 1, 1,
-                             false, true);
-            }
+            trajDrawnInCollapsedPair = false;
+            (void)fillT2;
+            trajRowTopForLm = y;
+            trajHvForLm = trajH2;
+            trajAcForLm = gTra2A;
             const float tH = df ? df->CalcTextSizeA(titleSize2, FLT_MAX, 0.0f, "Trajectory").y
                                 : ImGui::GetFontSize();
             const float tW = df ? df->CalcTextSizeA(titleSize2, FLT_MAX, 0.0f, "Trajectory").x
@@ -2145,6 +2120,34 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
                                   : ImGui::GetFontSize();
 
         y += 10.0f * k;
+        float gLmA = 0.0f;
+        const float lmH = rowChannels("##lm_hl", lmOn, lx, lx + leftW, y, k, gLmA);
+        if (!trajDrawnInCollapsedPair) {
+            const float tops[2] = { trajRowTopForLm, y };
+            const float hov[2] = { trajHvForLm, lmH };
+            const float act[2] = { trajAcForLm, gLmA };
+            const bool lit[2] = { trajHvForLm > 0.001f || trajAcForLm > 0.001f,
+                                  lmH > 0.001f || gLmA > 0.001f };
+            int first = -1, last = -1;
+            for (int i = 0; i < 2; ++i) {
+                if (lit[i]) { last = i; if (first < 0) first = i; }
+            }
+            if (first >= 0) {
+                drawStripRun(draw, lx, lx + leftW, k, tops + first, hov + first, act + first,
+                             last - first + 1,
+                             false,
+                             (last == 1));
+            }
+        } else {
+            if (lmH > 0.001f || gLmA > 0.001f) {
+                const float tops[1] = { y };
+                const float hov[1] = { lmH };
+                const float act[1] = { gLmA };
+                drawStripRun(draw, lx, lx + leftW, k, tops, hov, act, 1,
+                             false, true);
+            }
+        }
+
         const ImVec2 lmTPos(lx, y + (lmRowH - lmTextH) * 0.5f);
         drawGradientText(draw, ldf, lmSize, lmTPos, "Layout Mode",
                          lmOn ? theme::rgbText(222, 230, 245) : theme::rgbText(179, 186, 204),
@@ -2153,82 +2156,11 @@ void drawRecordPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         if (toggleAt("##beta_layout_mode", lmTog, lmOn, !lmBlocked)) {
             engine->layoutMode = !lmOn;
             Mod::get()->setSavedValue("gui_layout_mode", engine->layoutMode);
+            skk::layout::syncLayoutMode(engine->layoutMode);
             skkbot2::Logger::get().info("skkBot2: layout mode -> {}",
                                         engine->layoutMode ? "on" : "off");
         }
         y += lmRowH;
-
-        const float rSeen = anim01(ImGui::GetID("##lm_regular_bg_seen"),
-                                   lmOn ? 1.0f : 0.0f, 11.0f);
-        const float rGap = 10.0f * k;
-        const float rBlockH = rGap + 40.0f * k;
-        const float rSeenH = rSeen * rBlockH;
-        if (rSeen > 0.001f && rSeenH > 0.001f) {
-            const float rowY = y + rGap * rSeen;
-            const bool rOn = engine->layoutModeRegularBg;
-            const bool rL = rSeenH >= rBlockH * 0.85f;
-            const bool rEnabled = lmOn && rL && !lmBlocked;
-            const float rTextH = ldf
-                                     ? ldf->CalcTextSizeA(lmSize, FLT_MAX, 0.0f,
-                                                          "Regular BG").y
-                                     : ImGui::GetFontSize();
-            draw->PushClipRect(ImVec2(lx - 12.0f * k, y - 12.0f * k),
-                               ImVec2(lx + leftW + 16.0f * k, y + rSeenH), true);
-            const ImVec2 rTPos(lx, rowY + (40.0f * k - rTextH) * 0.5f);
-            drawGradientText(draw, ldf, lmSize, rTPos, "Regular BG",
-                             rOn ? theme::rgbText(222, 230, 245)
-                                 : theme::rgbText(179, 186, 204),
-                             rOn ? theme::rgbText(240, 245, 255)
-                                 : theme::rgbText(179, 186, 204));
-            const ImVec2 rTog(lx + leftW - lmTogW,
-                              rowY + (40.0f * k - lmTogH) * 0.5f);
-            if (toggleAt("##beta_layout_regular_bg", rTog, rOn, rEnabled)) {
-                engine->layoutModeRegularBg = !rOn;
-                Mod::get()->setSavedValue("gui_layout_regular_bg",
-                                          engine->layoutModeRegularBg);
-                skkbot2::Logger::get().info(
-                    "skkBot2: layout regular bg -> {}",
-                    engine->layoutModeRegularBg ? "on" : "off");
-            }
-            draw->PopClipRect();
-            y += rSeenH;
-        }
-
-        const float aSeen = anim01(ImGui::GetID("##lm_default_art_seen"),
-                                   lmOn ? 1.0f : 0.0f, 11.0f);
-        const float aGap = 10.0f * k;
-        const float aBlockH = aGap + 40.0f * k;
-        const float aSeenH = aSeen * aBlockH;
-        if (aSeen > 0.001f && aSeenH > 0.001f) {
-            const float rowY = y + aGap * aSeen;
-            const bool aOn = engine->layoutModeDefaultArt;
-            const bool aL = aSeenH >= aBlockH * 0.85f;
-            const bool aEnabled = lmOn && aL && !lmBlocked;
-            const float aTextH = ldf
-                                     ? ldf->CalcTextSizeA(lmSize, FLT_MAX, 0.0f,
-                                                          "Default Art").y
-                                     : ImGui::GetFontSize();
-            draw->PushClipRect(ImVec2(lx - 12.0f * k, y - 12.0f * k),
-                               ImVec2(lx + leftW + 16.0f * k, y + aSeenH), true);
-            const ImVec2 aTPos(lx, rowY + (40.0f * k - aTextH) * 0.5f);
-            drawGradientText(draw, ldf, lmSize, aTPos, "Default Art",
-                             aOn ? theme::rgbText(222, 230, 245)
-                                 : theme::rgbText(179, 186, 204),
-                             aOn ? theme::rgbText(240, 245, 255)
-                                 : theme::rgbText(179, 186, 204));
-            const ImVec2 aTog(lx + leftW - lmTogW,
-                              rowY + (40.0f * k - lmTogH) * 0.5f);
-            if (toggleAt("##beta_layout_default_art", aTog, aOn, aEnabled)) {
-                engine->layoutModeDefaultArt = !aOn;
-                Mod::get()->setSavedValue("gui_layout_default_art",
-                                          engine->layoutModeDefaultArt);
-                skkbot2::Logger::get().info(
-                    "skkBot2: layout default art -> {}",
-                    engine->layoutModeDefaultArt ? "on" : "off");
-            }
-            draw->PopClipRect();
-            y += aSeenH;
-        }
     }
 
     const float timingContentH = (y + state().timingScroll) - timingTop;
@@ -2509,6 +2441,7 @@ float drawMacroBotSection(ImDrawList* draw, ImVec2 gridTL, float width, float to
                            : ImGui::GetFontSize();
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
+    const bool recSeed = Mod::get()->getSavedValue<bool>("gui_record_seed", true);
     const float rowsH = (rowH + pillGap) * 5.0f + rowH;
     const float seen = openT * rowsH;
     if (openT <= 0.001f || seen <= 0.001f) return 7.0f * k + kSectionGap * k;
@@ -2525,8 +2458,7 @@ float drawMacroBotSection(ImDrawList* draw, ImVec2 gridTL, float width, float to
             const float ry = y0 + static_cast<float>(i) * (rowH + pillGap);
             tops[i] = ry;
             bool act = false;
-            if (i == 3)
-                act = Mod::get()->getSavedValue<bool>("gui_record_seed", true);
+            if (i == 3) act = recSeed;
             if (i == 4) act = bot.getIgnoreInputs();
             if (i == 5) act = skkbot2::autosave::enabled();
             ho[i] = rowChannels(mbIds[i], act, gridTL.x, gridTL.x + width, ry, k,
@@ -2632,16 +2564,56 @@ float drawMacroBotSection(ImDrawList* draw, ImVec2 gridTL, float width, float to
     }
 
     {
-        const bool recSeed = Mod::get()->getSavedValue<bool>("gui_record_seed", true);
         const ImVec2 tPos(gridTL.x, y + (rowH - textH) * 0.5f);
         drawGradientText(draw, df, titleSize, tPos, "Save Seed",
                          recSeed ? theme::rgbText(222, 228, 242) : capOff,
                          recSeed ? theme::rgbText(240, 245, 255) : capOff);
-        ImVec2 tog(gridTL.x + width - toggleW, y + (rowH - toggleH) * 0.5f);
+
+        const float nfW = 100.0f * k;
+        const float nfH = 34.0f * k;
+        const float tgGap = 17.0f * k;
+        const float nfX = gridTL.x + width - nfW - tgGap - toggleW;
+        const float tgX = gridTL.x + width - toggleW;
+
+        auto* engine = ReplayEngine::get();
+        uint32_t seedVal = (engine && engine->rngSeedVal != 0)
+            ? engine->rngSeedVal
+            : ReplayEngine::kDefaultRngSeed;
+        if (uintField(mf, "##set_bot_custom_seed",
+                      ImVec2(nfX, y + (rowH - nfH) * 0.5f), nfW, seedVal,
+                      1u, std::numeric_limits<uint32_t>::max(),
+                      recSeed && row4L && !state().searchVisible, 1u, 100u)) {
+            if (engine) {
+                engine->rngSeedVal = seedVal;
+            }
+            Mod::get()->setSavedValue("gui_seed_value", static_cast<int64_t>(seedVal));
+            if (bot.isRecording()) {
+                bot.macroData().rngSeed = static_cast<uint64_t>(seedVal);
+            }
+            if (engine && engine->engineMode == MODE_CAPTURE && engine->skMode && engine->activeSk) {
+                engine->activeSk->rngSeed = seedVal;
+                engine->activeSk->setupRngSeed = seedVal;
+            }
+            skkbot2::Logger::get().info("skkBot2: custom seed -> {}", seedVal);
+        }
+
+        ImVec2 tog(tgX, y + (rowH - toggleH) * 0.5f);
         if (toggleAt("##set_bot_record_seed", tog, recSeed, true, row4L)) {
-            Mod::get()->setSavedValue("gui_record_seed", !recSeed);
+            const bool nextSaveSeed = !recSeed;
+            Mod::get()->setSavedValue("gui_record_seed", nextSaveSeed);
+            const uint32_t nextRecSeed =
+                (nextSaveSeed && engine && engine->rngSeedVal != 0)
+                    ? engine->rngSeedVal
+                    : ReplayEngine::kDefaultRngSeed;
+            if (bot.isRecording()) {
+                bot.macroData().rngSeed = static_cast<uint64_t>(nextRecSeed);
+            }
+            if (engine && engine->engineMode == MODE_CAPTURE && engine->skMode && engine->activeSk) {
+                engine->activeSk->rngSeed = nextRecSeed;
+                engine->activeSk->setupRngSeed = nextRecSeed;
+            }
             skkbot2::Logger::get().info(
-                "skkBot2: save seed in macro file -> {}", !recSeed ? "on" : "off");
+                "skkBot2: save seed in macro file -> {}", nextSaveSeed ? "on" : "off");
         }
         y += rowH + pillGap;
     }
@@ -4766,7 +4738,8 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
         const bool sideHover = ImGui::IsItemHovered();
         if (sideHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left] &&
-            ImGui::IsMouseHoveringRect(sidePos, sideEnd)) {
+            ImGui::IsMouseHoveringRect(sidePos, sideEnd) &&
+            !dropdownClickConsumedThisFrame()) {
             if (needsFfmpeg) {
                 render::Renderer::prepareFfmpegDropIn();
                 openFolderInExplorer(skkbot2::paths::ffmpeg());
@@ -4791,7 +4764,8 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
 
     const bool pressInRect = enabled
         && ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left]
-        && ImGui::IsMouseHoveringRect(pos, add(pos, size));
+        && ImGui::IsMouseHoveringRect(pos, add(pos, size))
+        && !dropdownClickConsumedThisFrame();
     if (pressInRect) {
         state().actionBtnClick = true;
         if (!fired && !ImGui::IsAnyItemActive()) {
@@ -4922,7 +4896,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
             const ImVec2 bs(width, btnH);
             if (ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left] &&
                 ImGui::IsMouseHoveringRect(bp, add(bp, bs)) &&
-                !state().keybindScreen) {
+                !state().keybindScreen &&
+                !dropdownClickConsumedThisFrame()) {
                 state().keybindScreen = true;
                 state().bodyScroll = 0.0f;
                 state().keybindOpen = true;
@@ -4965,7 +4940,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
             const ImVec2 bs(width, btnH);
             if (ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left] &&
                 ImGui::IsMouseHoveringRect(bp, add(bp, bs)) &&
-                state().keybindScreen) {
+                state().keybindScreen &&
+                !dropdownClickConsumedThisFrame()) {
                 state().keybindScreen = false;
                 state().bodyScroll = 0.0f;
             }
@@ -5321,8 +5297,8 @@ void drawSearchDropdown(ImDrawList* draw, float k) {
         totalRows > 0 ? static_cast<int>(state().searchScroll / rowH) : 0,
         std::max(0, totalRows - rowsShown));
     const int last = std::min(totalRows, first + rowsShown);
-    draw->PushClipRect(ImVec2(tl.x + pad - 4.0f * k, tl.y + pad + labelH),
-                       ImVec2(br.x - pad + 4.0f * k, br.y - pad), true);
+    draw->PushClipRect(ImVec2(tl.x + pad - 4.0f * k, tl.y + pad + labelH - 1.0f * k),
+                       ImVec2(br.x - pad + 4.0f * k, br.y - pad + 1.0f * k), true);
 
 #ifdef GEODE_IS_WINDOWS
     const bool rmbPhysDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;

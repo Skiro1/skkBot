@@ -830,6 +830,15 @@ void Bot::clearInputs() {
     m_macro.actions.clear();
     m_inputIndex = 0;
     m_macro.wireSeedStamp = 0;
+    const bool saveSeedOn =
+        geode::Mod::get()->getSavedValue<bool>("gui_record_seed", true);
+    uint64_t recSeed = skk::skc::kSkcLayerSeed;
+    if (saveSeedOn) {
+        if (auto* eng = ReplayEngine::get(); eng && eng->rngSeedVal != 0) {
+            recSeed = static_cast<uint64_t>(eng->rngSeedVal);
+        }
+    }
+    m_macro.rngSeed = recSeed;
     m_multiCommandFrames = 0;
     m_firstMultiCommandFrame = 0;
 }
@@ -1163,8 +1172,9 @@ bool Bot::save(const std::filesystem::path& path) {
             repeatedPresses, firstRepeatedFrame);
     }
     skkbot2::log::info(
-        "[SKC] loaded {} actions from {} (tps={}, mode={})",
+        "[SKC] loaded {} actions from {} (tps={}, seed={}, mode={})",
         m_macro.actions.size(), skk::pathToUtf8(path), m_macro.header.tps,
+        m_macro.rngSeed,
         !m_macro.platformerKnown ? "unknown"
                                  : (m_macro.platformerMode ? "platformer" : "classic"));
     skkbot2::Logger::get().flush();
@@ -1227,8 +1237,8 @@ bool Bot::adopt(Macro macro, std::string const& name, uint32_t levelId,
     m_levelId = levelId;
     m_levelName = std::move(levelName);
     skkbot2::log::info(
-        "[SKC] adopted {} actions as '{}' (tps={}, mode={}, level {}/{})",
-        m_macro.actions.size(), name, m_macro.header.tps,
+        "[SKC] adopted {} actions as '{}' (tps={}, seed={}, mode={}, level {}/{})",
+        m_macro.actions.size(), name, m_macro.header.tps, m_macro.rngSeed,
         !m_macro.platformerKnown ? "unknown"
                                  : (m_macro.platformerMode ? "platformer" : "classic"),
         m_levelId, m_levelName.empty() ? "<unbound>" : m_levelName);

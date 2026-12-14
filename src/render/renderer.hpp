@@ -88,6 +88,8 @@ class Renderer {
 
     bool isRecording() const { return mRecording.load(); }
     bool preFirstFrame() const { return mRecording.load() && mLastPts < 0; }
+    bool hasPendingFrame() const { return m_pendingFrame; }
+    void setPausedAnimInterval(bool paused);
     bool internalMusicSeek() const { return m_internalMusicSeek; }
     void setInternalMusicSeek(bool v) { m_internalMusicSeek = v; }
 
@@ -156,6 +158,7 @@ public:
     void noteStage(double ms, Stage which);
     static double nowWall();
     bool ringFull();
+    bool waitForRingSpace(int timeoutMs);
 
 private:
     bool startEncoder(const std::string& outPath);
@@ -182,7 +185,7 @@ private:
 
     void storeWindowFbSize(float fbW, float fbH);
 
-    static constexpr size_t RING_SIZE = 12;
+    static constexpr size_t RING_SIZE = 16;
 
     static constexpr int kStopTailWaitSeconds = 8;
 
@@ -280,6 +283,15 @@ private:
     double m_audioFadeOutSec = 0.0;
     std::atomic<double> m_audioFadeOutRemain{0.0};
     int m_audioFadeDiag = 0;
+    int64_t m_lastAudioBlockPts = -1;
+    uint64_t m_lastAudioBlockHash = 0;
+    bool m_lastAudioBlockHashValid = false;
+    int m_audioBlockAnomalyCount = 0;
+    int m_audioBlockDiagCount = 0;
+    uint64_t m_muxAudioPkts = 0;
+    uint64_t m_muxAudioErrs = 0;
+    int m_shakeDiagCount = 0;
+    uint64_t m_shakeActiveFrames = 0;
     std::string m_audioCodecUsed;
     float m_musicVolume = 1.0f;
     float m_sfxVolume = 1.0f;
@@ -373,7 +385,7 @@ private:
     bool m_fastRender = false;
     AVBufferRef* m_hwDeviceCtx = nullptr;
     AVBufferRef* m_hwFramesCtx = nullptr;
-    AVFrame* mCudaFrames[RING_SIZE] = {};
+    std::vector<AVFrame*> m_cudaFramePool;
 
     SwsContext* m_sws = nullptr;
     AVFrame* m_convFrame = nullptr;
@@ -385,6 +397,10 @@ private:
     float m_viewToFbScaleX = 1.0f;
     float m_viewToFbScaleY = 1.0f;
     bool m_viewResized = false;
+    double m_savedAnimInterval = 0.0;
+    bool m_animIntervalSaved = false;
+    bool m_animIntervalPaused = false;
+    bool m_timerPeriodActive = false;
 };
 
 }

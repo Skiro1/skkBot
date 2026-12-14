@@ -5,6 +5,7 @@
 #include "skc_frame.hpp"
 #include "skc_rng.hpp"
 #include "skc_tick_clock.hpp"
+#include "hacks/dash_spin_fix.hpp"
 #include "core/step_trace.hpp"
 #include "core/checkpoint_creation.hpp"
 #include "core/seam_phase_probe.hpp"
@@ -934,7 +935,9 @@ class $modify(SkcBaseGameLayer, GJBaseGameLayer) {
             isHalfTick = false;
             isLastTick = true;
         }
+        skk::dashspin::preStep();
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        skk::dashspin::postStep(isHalfTick);
         FrameClock::get().tick();
         skkbot2::skc::advanceTickDt(static_cast<double>(dt));
         FrameClock::get().noteCall(dt, isHalfTick);

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 #ifdef GEODE_IS_WINDOWS
 #include <windows.h>
@@ -127,14 +128,16 @@ void Gui::init() {
     speedhackEnabled = mod->getSavedValue<bool>("gui_speedhack_enabled", false);
     musicSpeedSync = mod->getSavedValue<bool>("gui_music_speed_sync", false);
     engine->layoutMode = mod->getSavedValue<bool>("gui_layout_mode", false);
-    engine->layoutModeRegularBg =
-        mod->getSavedValue<bool>("gui_layout_regular_bg", false);
-    engine->layoutModeDefaultArt =
-        mod->getSavedValue<bool>("gui_layout_default_art", false);
     engine->safeMode = mod->getSavedValue<bool>("gui_safe_mode", false);
     speedhackValue =
         std::max(0.01, mod->getSavedValue<double>("gui_speedhack_value", 1.0));
     engine->gameSpeed = speedhackEnabled ? speedhackValue : 1.0;
+    {
+        const int64_t savedSeed = mod->getSavedValue<int64_t>(
+            "gui_seed_value", static_cast<int64_t>(ReplayEngine::kDefaultRngSeed));
+        engine->rngSeedVal = static_cast<uint32_t>(std::clamp<int64_t>(
+            savedSeed, 1LL, static_cast<int64_t>(std::numeric_limits<uint32_t>::max())));
+    }
     engine->collisionBypass = mod->getSavedValue<bool>("gui_noclip", false);
     engine->noclipPlayer1 = mod->getSavedValue<bool>("gui_noclip_p1", true);
     engine->noclipPlayer2 = mod->getSavedValue<bool>("gui_noclip_p2", true);
@@ -1867,6 +1870,7 @@ bool Gui::runBind(Bind b) {
         case Bind::LayoutMode:
             engine->layoutMode = !engine->layoutMode;
             Mod::get()->setSavedValue("gui_layout_mode", engine->layoutMode);
+            skk::layout::syncLayoutMode(engine->layoutMode);
             skkbot2::Logger::get().info("skkBot2: hotkey Layout Mode -> {}",
                                         engine->layoutMode ? "on" : "off");
             return true;

@@ -90,6 +90,7 @@ if (WIN32)
         src/render/audiocap.cpp
         src/render/effect_batch.cpp
         src/render/effect_copies.cpp
+        src/render/child_sort_opt.cpp
     )
 endif()
 

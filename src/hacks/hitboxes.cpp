@@ -56,6 +56,8 @@ enum class Kind { Skip, Solid, Hazard, Passable, Interact, Portal };
 Kind classify(GameObject* o) {
     const auto t = o->m_objectType;
 
+    if (o->m_isNoTouch) return Kind::Skip;
+
     if (t == GameObjectType::Hazard || t == GameObjectType::AnimatedHazard)
         return Kind::Hazard;
 
@@ -158,6 +160,10 @@ void drawRotatedPolygonFromRect(CCDrawNode* node, const CCRect& r, float rotatio
 void drawObjectHitbox(CCDrawNode* node, GameObject* o, bool isEditor) {
     const Kind k = classify(o);
     if (k == Kind::Skip) return;
+    if (k == Kind::Portal || k == Kind::Interact) {
+        auto* engine = ReplayEngine::get();
+        if (engine && engine->layoutMode) return;
+    }
     const ccColor4F col = colorFor(k);
 
     if (o->m_objectRadius != 0.0f) {

@@ -245,6 +245,7 @@ std::vector<uint8_t> SkMacro::serializeSKK3() const {
                                  "gui_record_seed", true);
     if (!seedInFile) {
         macro3.setupRngSeed = 0;
+        macro3.rngSeed = 0;
     }
     return skk::skk3::serialize(macro3);
 }

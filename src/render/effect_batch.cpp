@@ -338,20 +338,6 @@ class $modify(EchoBatchGameLayer, GJBaseGameLayer) {
         g_batched_layer = batch ? m_objectLayer : nullptr;
         GJBaseGameLayer::visit();
         g_batched_layer = nullptr;
-
-        long long now = qpc_now();
-        if (g_stats.last_report_qpc == 0)
-            g_stats.last_report_qpc = now;
-        if (qpc_to_ms(now - g_stats.last_report_qpc) >= 1000.0) {
-            g_stats.last_report_qpc = now;
-            unsigned children = m_objectLayer ? m_objectLayer->getChildrenCount() : 0;
-            double batch_ms = qpc_to_ms(g_stats.batch_visits_ms);
-            skkbot2::log::info("effective_batch: batch={} children={} batched_frames={} batched_visit_ms/frame={:.3f}",
-                batch ? 1 : 0, children, g_stats.batched_frames, 
-                g_stats.batched_frames ? batch_ms / (double)g_stats.batched_frames : 0.0);
-            g_stats.batched_frames = 0;
-            g_stats.batch_visits_ms = 0;
-        }
     }
 };
 #endif

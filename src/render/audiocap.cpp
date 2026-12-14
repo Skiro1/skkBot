@@ -74,7 +74,7 @@ bool AudioCapture::attach(float musicVolume, float sfxVolume) {
     }
 
     m_master->setPaused(false);
-    engine->m_allAudioPaused = false;
+    unpauseRenderAudio("attach", true);
     m_prevMusicVolume = engine->getBackgroundMusicVolume();
     m_prevSfxVolume = engine->getEffectsVolume();
     engine->setBackgroundMusicVolume(std::clamp(musicVolume, 0.0f, 1.0f));
@@ -106,6 +106,9 @@ bool AudioCapture::attach(float musicVolume, float sfxVolume) {
 
     m_pumped = 0;
     m_pumpedConsumed.store(0, std::memory_order_relaxed);
+    m_dspSamplesProduced.store(0, std::memory_order_relaxed);
+    m_dspCallbacks.store(0, std::memory_order_relaxed);
+    m_lastDspCbLen.store(0, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(m_pcmMu);
         m_pcm.clear();
@@ -122,7 +125,9 @@ bool AudioCapture::attach(float musicVolume, float sfxVolume) {
     m_time.store(0.0, std::memory_order_release);
     m_lastLevelTime = 0.0;
     m_anchored = false;
+    m_anchorLevelTime = 0.0;
     m_prerollEnd = 0.0;
+    m_prerollTotal = 0.0;
     m_discardedSamples.store(0, std::memory_order_relaxed);
     m_masterClockBase = 0;
     if (m_master) {
@@ -196,6 +201,12 @@ void AudioCapture::detach() {
     m_pumped = 0;
     m_pumpedConsumed.store(0, std::memory_order_relaxed);
     m_discardedSamples.store(0, std::memory_order_relaxed);
+    m_dspSamplesProduced.store(0, std::memory_order_relaxed);
+    m_dspCallbacks.store(0, std::memory_order_relaxed);
+    m_lastDspCbLen.store(0, std::memory_order_relaxed);
+    m_anchorLevelTime = 0.0;
+    m_prerollEnd = 0.0;
+    m_prerollTotal = 0.0;
     m_time.store(0.0, std::memory_order_release);
     shutdownMonitor();
     skkbot2::log::info("[RENDER] audio capture detached");
@@ -206,8 +217,10 @@ void AudioCapture::anchorAt(double levelTime, double trackPositionSeconds) {
         return;
     }
     m_anchored = true;
+    m_anchorLevelTime = levelTime;
     const double track = std::max(0.0, trackPositionSeconds);
     m_prerollEnd = std::max(0.0, levelTime - track);
+    m_prerollTotal = m_prerollEnd;
     skkbot2::log::info(
         "[RENDER] audio anchor: video pts 0 = levelTime={:.3f}s, level song at "
         "{:.3f}s of its track -> {:.3f}s of pre-roll will be mixed and dropped "
@@ -222,11 +235,16 @@ void AudioCapture::discardPending() {
     m_pumped = 0;
     m_pumpedConsumed.store(0, std::memory_order_relaxed);
     m_discardedSamples.store(0, std::memory_order_relaxed);
+    m_dspSamplesProduced.store(0, std::memory_order_relaxed);
+    m_dspCallbacks.store(0, std::memory_order_relaxed);
+    m_lastDspCbLen.store(0, std::memory_order_relaxed);
     m_time.store(0.0, std::memory_order_release);
     m_fmodTime = 0.0;
     m_lastLevelTime = 0.0;
     m_anchored = false;
+    m_anchorLevelTime = 0.0;
     m_prerollEnd = 0.0;
+    m_prerollTotal = 0.0;
     m_seedWarned = false;
     if (m_master) {
         unsigned long long clock = 0;
@@ -254,8 +272,10 @@ void AudioCapture::pump(double levelTime) {
     }
 
     constexpr double kMaxStep = 1.0 / 60.0;
+    const double targetMixedSec =
+        std::max(0.0, levelTime - m_anchorLevelTime) + m_prerollTotal;
     const int64_t targetPumped = static_cast<int64_t>(
-        std::llround(levelTime * static_cast<double>(m_sampleRate)));
+        std::llround(targetMixedSec * static_cast<double>(m_sampleRate)));
     int guard = 0;
     while (m_lastLevelTime + 1e-9 < levelTime && guard++ < 10000) {
         double dt = levelTime - m_lastLevelTime;
@@ -273,13 +293,28 @@ void AudioCapture::pump(double levelTime) {
         m_shouldUpdateFmod = false;
     }
     m_lastLevelTime = levelTime;
-    m_fmodTime = levelTime;
+    m_fmodTime = targetMixedSec;
 
     int produceGuard = 0;
     while (m_pumped < targetPumped && produceGuard++ < 8192) {
+        const int64_t prevPumped = m_pumped;
         m_shouldUpdateFmod = true;
         FMODAudioEngine::get()->update(0.0f);
         m_shouldUpdateFmod = false;
+        if (m_pumped == prevPumped) {
+            static int s_stallWarn = 0;
+            if (s_stallWarn++ < 5) {
+                auto* eng = FMODAudioEngine::get();
+                skkbot2::log::warn(
+                    "[RENDER] audio pump stalled in catch-up: pumped={} target={} "
+                    "dsp={} fmodT={:.4f}s lt={:.4f}s anchor={:.4f}s allPaused={}",
+                    m_pumped, targetPumped,
+                    m_dspSamplesProduced.load(std::memory_order_relaxed),
+                    m_fmodTime, levelTime, m_anchorLevelTime,
+                    eng ? (eng->m_allAudioPaused ? 1 : 0) : -1);
+            }
+            break;
+        }
     }
 
     if (m_monitorSystem) {
@@ -472,6 +507,9 @@ void AudioCapture::onData(const float* data, unsigned int samples,
                          data + static_cast<size_t>(samples) * 2);
         }
     }
+    m_dspSamplesProduced.fetch_add(static_cast<int64_t>(samples), std::memory_order_relaxed);
+    m_dspCallbacks.fetch_add(1, std::memory_order_relaxed);
+    m_lastDspCbLen.store(samples, std::memory_order_relaxed);
     m_rmsSamples += static_cast<int64_t>(samples) * 2;
     m_rmsWinSamples += static_cast<int64_t>(samples) * 2;
     if (m_rmsSamples - m_rmsLastLog >= static_cast<int64_t>(m_sampleRate)) {

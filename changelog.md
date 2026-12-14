@@ -1,3 +1,23 @@
+# v0.1.8 (2026-12-14)
+Render speed/stability update, Layout Mode rework, and Seed/GUI fixes.
+
+## Improvements
+- **Improved render performance**: uncapped render frame interval during active render (`timeBeginPeriod(1)`), larger CUDA texture-direct Y/UV pool and ring headroom, fewer unnecessary window/view switches in batched capture, and faster child sorting for large node batches.
+- **Improved Layout Mode**: reworked to follow GD hitbox/visibility behavior more closely (shows hidden objects with hitboxes, keeps portal backs, handles gradients/shaders/colors/particles more cleanly, and is stable on frequent ON/OFF toggles).
+- **Seed workflow**: added a custom Seed value input next to `Save Seed` (SKK/SKC), and foreign macro imports now preserve the source seed when available (`.echo`, `.slc`, `.gbr`, `.gdr2`, `.ttrl`, `.ast`).
+
+## Fixes
+- **Fixed render shake triggers** in batched render by keeping shake-active frames on the step-by-step path.
+- **Fixed render black/solid-color frames** caused by a stale cached render view size during batched capture/preview.
+- **Fixed missing/paused StartPos audio in renders**: audio pump is anchored to render start time, and FMOD music/SFX channel groups are unpaused correctly (including StartPos/music trigger cases).
+- **Fixed render codec issues**: clamp `libsvtav1` bitrate to codec limits (max 100 Mbps), reject broken `hevc_mf` probe results, and use safer VP9 encoder settings.
+- **Fixed render pause/resume stability**: prevent ShaderLayer zoom on pause/resume, avoid pending-PBO false availability, copy sync-readback frames correctly, make converted frames writable for threaded encoders, and keep the bot menu available while paused.
+- **Fixed Layout Mode / No Shaders compatibility**: `No Shaders` no longer conflicts with Layout Mode shader handling.
+- **Fixed GUI click bug**: `START RENDER` / `STOP RENDER` could be intercepted by a clipped `AUDIO` section header.
+
+## Known issues
+- **Latest render fixes need a live GD retest** (pause/resume, StartPos audio, shakes, and software codecs on different PCs, including Intel iGPU/QSV setups).
+
 # v0.1.75 (2026-12-11)
 Custom panel background (image + animated GIF) in Cosmetics and a background texture lifetime fix.
 

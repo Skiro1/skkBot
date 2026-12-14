@@ -436,6 +436,7 @@ namespace {
     static double g_extraDelta = 0.0;
     static bool g_skipLayerPhysicsOnce = false;
     static bool g_zeroVisibilityDtOnce = false;
+    static bool g_inBatchPhysicsUpdate = false;
     static bool g_lastPlanWasFrozen = false;
     static int64_t g_lastPlanStepsServed = 0;
     static double g_lastPlanSimDelta = 0.0;
@@ -1335,7 +1336,12 @@ namespace {
             (g_warpPerStepUntilLT >= 0.0 && planLevelBefore <= g_warpPerStepUntilLT);
         bool useBatchPath = false;
 #if defined(GEODE_IS_WINDOWS)
-        useBatchPath = (steps > 1 && *resumeTimerPtr == 0 && !warpWindowActive);
+        const bool renderingNow = skkbot2::render::Renderer::get().isRecording();
+        const bool shakeActiveNow =
+            layer->m_gameState.m_cameraShakeEnabled ||
+            layer->m_gameState.m_cameraShakeDuration > 0.0f;
+        useBatchPath = (steps > 1 && *resumeTimerPtr == 0 && !warpWindowActive &&
+                        !(renderingNow && shakeActiveNow));
 #endif
         if (useBatchPath) {
             const double batchWarp = std::clamp(
@@ -1346,8 +1352,10 @@ namespace {
 #endif
             const double batchTotalSimDt = batchStepDt * static_cast<double>(steps);
             setExpectedTicks(steps);
+            g_inBatchPhysicsUpdate = true;
             layer->GJBaseGameLayer::update(
                 static_cast<float>(batchTotalSimDt));
+            g_inBatchPhysicsUpdate = false;
             stepsServed = steps;
             simDeltaServed = batchTotalSimDt;
 #if defined(GEODE_IS_WINDOWS)
@@ -1467,6 +1475,7 @@ void resetSimulationTimingState() {
     g_extraDelta = 0.0;
     g_skipLayerPhysicsOnce = false;
     g_zeroVisibilityDtOnce = false;
+    g_inBatchPhysicsUpdate = false;
     g_lastPlanWasFrozen = false;
     g_lastPlanStepsServed = 0;
     g_lastPlanSimDelta = 0.0;
@@ -1486,6 +1495,7 @@ void dropCarry() {
     g_extraDelta = 0.0;
     g_skipLayerPhysicsOnce = false;
     g_zeroVisibilityDtOnce = false;
+    g_inBatchPhysicsUpdate = false;
     g_lastPlanWasFrozen = false;
     g_lastPlanStepsServed = 0;
     g_lastPlanSimDelta = 0.0;
@@ -1518,21 +1528,7 @@ class $modify(TickControlPlayLayer, PlayLayer) {
             return;
         }
         auto* engine = ReplayEngine::get();
-        if (engine->pulseFix && skkbot2::render::Renderer::get().isRecording()
-            && engine->runtimeTickRate() > ReplayEngine::kBaseTickRate) {
-            double baseStep = 1.0 / ReplayEngine::kBaseTickRate;
-            double& accum = m_fields->pulseFixAccum;
-            accum += dt;
-            int guard = 0;
-            while (accum + 1e-9 >= baseStep && guard++ < 16) {
-                PlayLayer::updateVisibility(static_cast<float>(baseStep));
-                accum -= baseStep;
-            }
-            if (accum >= baseStep) {
-                accum = std::fmod(accum, baseStep);
-            }
-            return;
-        }
+        (void)engine;
         m_fields->pulseFixAccum = 0.0;
         PlayLayer::updateVisibility(dt);
     }
@@ -1757,6 +1753,30 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
             return;
         } else {
             applyCustomTickPlan(this, &g_extraDelta, dt, engine);
+        }
+    }
+
+    void shakeCamera(float duration, float strength, float interval) {
+        GJBaseGameLayer::shakeCamera(duration, strength, interval);
+        if (skkbot2::render::Renderer::get().isRecording()) {
+            const bool activeNow =
+                !m_skipCameraShake && duration > 0.0f && strength > 0.0f;
+            if (g_inBatchPhysicsUpdate && activeNow) {
+                m_gameState.m_cameraShakeEnabled = true;
+            }
+            static int s_shakeTrigLogs = 0;
+            if (s_shakeTrigLogs < 40) {
+                ++s_shakeTrigLogs;
+                skkbot2::log::info(
+                    "[RENDER] shakeCamera #{}: lt={:.4f} dur={:.4f} str={:.3f} iv={:.4f} "
+                    "skip={} inBatch={} enabled={} gsDur={:.4f}",
+                    s_shakeTrigLogs, m_gameState.m_levelTime,
+                    duration, strength, interval,
+                    m_skipCameraShake ? 1 : 0,
+                    g_inBatchPhysicsUpdate ? 1 : 0,
+                    m_gameState.m_cameraShakeEnabled ? 1 : 0,
+                    m_gameState.m_cameraShakeDuration);
+            }
         }
     }
 

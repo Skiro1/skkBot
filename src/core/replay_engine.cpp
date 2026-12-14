@@ -10,6 +10,7 @@
 #include "core/step_trace.hpp"
 #include "gui/skkbot_gui.hpp"
 #include "hacks/autoclicker.hpp"
+#include "hacks/dash_spin_fix.hpp"
 #include "skc/skc_batch_probe.hpp"
 #include "skc/skc_bot.hpp"
 #include "hacks/physicsbypass.hpp"
@@ -1121,7 +1122,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         if (engine->engineMode == MODE_EXECUTE && newTick) {
             tGdStart = std::chrono::steady_clock::now();
         }
+        skk::dashspin::preStep();
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+        skk::dashspin::postStep(isHalfTick);
 
         if (g_pinStage.tick >= 0 && engine->engineMode == MODE_EXECUTE && m_player1) {
             g_pinStage.postY = m_player1->getPositionY();

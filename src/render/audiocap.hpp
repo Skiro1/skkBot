@@ -49,6 +49,14 @@ class AudioCapture {
     double time() const { return m_time.load(std::memory_order_acquire); }
     void addFmodTime(double dt) { m_fmodTime += dt; }
     void onPumped(int samples) { m_pumped += samples; }
+    int64_t dspSamplesProduced() const { return m_dspSamplesProduced.load(std::memory_order_relaxed); }
+    uint64_t dspCallbackCount() const { return m_dspCallbacks.load(std::memory_order_relaxed); }
+    unsigned int lastDspCallbackLength() const { return m_lastDspCbLen.load(std::memory_order_relaxed); }
+    int64_t pumpedSamples() const { return m_pumped; }
+    size_t pendingPcmSamples() const {
+        std::lock_guard<std::mutex> lk(m_pcmMu);
+        return m_pcm.size() / 2;
+    }
 
     void pump(double levelTime);
 
@@ -134,10 +142,17 @@ class AudioCapture {
 
     bool anchored() const { return m_anchored; }
     bool m_anchored = false;
+    double m_anchorLevelTime = 0.0;
     double m_prerollEnd = 0.0;
+    double m_prerollTotal = 0.0;
+    std::atomic<int64_t> m_dspSamplesProduced{0};
+    std::atomic<uint64_t> m_dspCallbacks{0};
+    std::atomic<unsigned int> m_lastDspCbLen{0};
     std::atomic<int64_t> m_discardedSamples{0};
     unsigned long long m_masterClockBase = 0;
 };
+
+void unpauseRenderAudio(const char* where, bool logDiag);
 
 }
 }

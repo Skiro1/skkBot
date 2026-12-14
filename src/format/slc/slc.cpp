@@ -301,6 +301,13 @@ bool skk::slc::toSkcMacro(const skk::slc::Replay& replay, skc::Macro& out,
         return fail("slc: " + reason);
     }
 
+    if (replay.meta.seed != 0) {
+        out.rngSeed = replay.meta.seed;
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
+
     skkbot2::log::warn(
         "[SLC] v{} build {} (tps {:.0f}, seed {}): {} actions -> {} actions, "
         "dropped {} release(s) with no press and rebuilt {} collapsed tap(s), no "

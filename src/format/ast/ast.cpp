@@ -227,14 +227,18 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
         outReason = "no zstd frame in container";
         return false;
     }
+    uint64_t headerSeed = 0;
     for (uint32_t shift = 0;; shift += 7) {
         if (pos >= zstdAt || shift > 56) {
             outReason = "malformed seed in the header";
             return false;
         }
         const uint8_t b = data[pos++];
+        headerSeed |= static_cast<uint64_t>(b & 0x7Fu) << shift;
         if ((b & 0x80u) == 0) break;
     }
+    out.meta.seed = headerSeed;
+    out.meta.hasSeed = (headerSeed != 0);
     if (pos + 2 > zstdAt) {
         outReason = "container is too short for the input mask";
         return false;
@@ -255,10 +259,14 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
                 slc::toSkcMacro(replay, macro, slcReason)) {
                 out.actions = std::move(macro.actions);
                 out.meta.tps = decoded.tps;
+                if (macro.rngSeed != 0) {
+                    out.meta.seed = macro.rngSeed;
+                    out.meta.hasSeed = true;
+                }
                 skkbot2::log::info(
-                    "[AST] read through the converter's own SLC output ({} bytes): {} actions, "
-                    "buttons and holds taken from the file",
-                    slcBytes.size(), out.actions.size());
+                    "[AST] read through the converter's own SLC output ({} bytes): {} actions "
+                    "(seed={}), buttons and holds taken from the file",
+                    slcBytes.size(), out.actions.size(), out.meta.seed);
                 return true;
             }
         }
@@ -336,6 +344,12 @@ bool importFile(const std::filesystem::path& path, skc::Macro& out,
     out = skc::Macro{};
     out.header.tps = replay.meta.tps;
     out.actions = std::move(replay.actions);
+    if (replay.meta.hasSeed && replay.meta.seed != 0) {
+        out.rngSeed = replay.meta.seed;
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
     out.sortActions();
 
     if (outInfo) *outInfo = std::move(replay);

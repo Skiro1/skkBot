@@ -21,7 +21,9 @@ class FboCapture {
     FboCapture() = default;
     ~FboCapture() { destroy(); }
 
-    bool init(unsigned width, unsigned height);
+    bool init(unsigned width, unsigned height, bool deferStorage = false);
+    bool initPbos();
+    bool initCudaTextures(int count);
     void destroy();
 
     bool grab(int64_t pts, GrabResult* out);
@@ -44,8 +46,19 @@ class FboCapture {
     void setCudaTextureDirect(bool enabled) { m_cudaTextureDirect = enabled; }
     bool isCudaTextureDirect() const { return m_cudaTextureDirect; }
     unsigned pboId(int slot) const { return (slot >= 0 && slot < PBO_COUNT) ? m_pbo[slot] : 0; }
-    unsigned yTex() const { return m_yTex; }
-    unsigned uvTex() const { return m_uvTex; }
+    unsigned yTex(int slot = 0) const {
+        if (!m_yTexPool.empty() && slot >= 0 && slot < static_cast<int>(m_yTexPool.size())) {
+            return m_yTexPool[slot];
+        }
+        return m_yTex;
+    }
+    unsigned uvTex(int slot = 0) const {
+        if (!m_uvTexPool.empty() && slot >= 0 && slot < static_cast<int>(m_uvTexPool.size())) {
+            return m_uvTexPool[slot];
+        }
+        return m_uvTex;
+    }
+    int cudaTexCount() const { return static_cast<int>(m_yTexPool.size()); }
     static constexpr int pboCount() { return PBO_COUNT; }
 
     unsigned m_width = 0;
@@ -54,7 +67,7 @@ class FboCapture {
 
    private:
     bool initShaders();
-    void issueReadback(int64_t pts);
+    void issueReadback(int64_t pts, int texSlot = 0);
     void syncReadback(uint8_t* dst);
 
     void unmapReturnedSlots();
@@ -69,6 +82,11 @@ class FboCapture {
     unsigned m_yTex = 0;
     unsigned m_uvFbo = 0;
     unsigned m_uvTex = 0;
+    std::vector<unsigned> m_yTexPool;
+    std::vector<unsigned> m_yFboPool;
+    std::vector<unsigned> m_uvTexPool;
+    std::vector<unsigned> m_uvFboPool;
+    unsigned m_texCursor = 0;
     unsigned m_vao = 0;
     unsigned m_vbo = 0;
     unsigned m_progY = 0;

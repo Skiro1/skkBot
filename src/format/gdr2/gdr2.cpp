@@ -317,14 +317,22 @@ bool skk::gdr2::toSkcMacro(const skk::gdr2::Replay& replay, skc::Macro& out,
         return fail("gdr2: " + reason);
     }
 
+    const uint32_t importedSeed = static_cast<uint32_t>(replay.seed);
+    if (importedSeed != 0) {
+        out.rngSeed = static_cast<uint64_t>(importedSeed);
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
+
     skkbot2::log::warn(
-        "[GDR2] '{}' by {} / bot '{}' v{} / level '{}' (tps {:.0f}, {}): {} inputs -> "
+        "[GDR2] '{}' by {} / bot '{}' v{} / level '{}' (tps {:.0f}, {}, seed {}): {} inputs -> "
         "{} actions, dropped {} release(s) with no press and rebuilt {} collapsed "
         "tap(s), "
         "frame shift {:+d} (first click frame {} -> {})",
         replay.description.empty() ? std::string("<no description>") : replay.description,
         replay.author, replay.botName, replay.botVersion, replay.levelName,
-        replay.framerate, out.platformerMode ? "platformer" : "classic",
+        replay.framerate, out.platformerMode ? "platformer" : "classic", importedSeed,
         replay.inputs.size(), out.actions.size(), droppedRelease,
         droppedDuplicate, kFrameShift, replay.inputs.front().frame,
         out.actions.front().frame);

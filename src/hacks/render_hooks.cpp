@@ -62,7 +62,7 @@ double musicPositionSeconds() {
         return -1.0;
     }
     FMOD::Channel* chan = nullptr;
-    if (s_lastMusicId > 0) {
+    if (s_lastMusicId >= 0) {
         const int chanId = audio->getMusicChannelID(s_lastMusicId);
         if (chanId >= 0) {
             chan = audio->channelForChannelID(chanId);
@@ -90,6 +90,56 @@ double musicPositionSeconds() {
     return static_cast<double>(pos) / 1000.0;
 }
 
+void unpauseRenderAudio(const char* where, bool logDiag) {
+    auto* audio = FMODAudioEngine::get();
+    if (!audio) {
+        return;
+    }
+    bool bgPaused = false;
+    bool globPaused = false;
+    float bgVol = -1.0f;
+    float globVol = -1.0f;
+    if (audio->m_backgroundMusicChannel) {
+        (void)audio->m_backgroundMusicChannel->getPaused(&bgPaused);
+        (void)audio->m_backgroundMusicChannel->getVolume(&bgVol);
+        (void)audio->m_backgroundMusicChannel->setPaused(false);
+    }
+    if (audio->m_globalChannel) {
+        (void)audio->m_globalChannel->getPaused(&globPaused);
+        (void)audio->m_globalChannel->getVolume(&globVol);
+        (void)audio->m_globalChannel->setPaused(false);
+    }
+    for (auto& [gid, grp] : audio->m_globalChannelGroups) {
+        if (grp) {
+            (void)grp->setPaused(false);
+        }
+    }
+    const bool hadAllPaused = audio->m_allAudioPaused;
+    const bool hadGlobPaused = audio->m_globalChannelPaused;
+    audio->resumeAllAudio();
+    audio->resumeAllMusic();
+    audio->m_allAudioPaused = false;
+    audio->m_globalChannelPaused = false;
+    int unpausedChans = 0;
+    for (auto& [id, chan] : audio->m_channelIDToChannel) {
+        if (!chan) continue;
+        bool playing = false;
+        bool paused = false;
+        if (chan->isPlaying(&playing) == FMOD_OK && playing &&
+            chan->getPaused(&paused) == FMOD_OK && paused) {
+            (void)chan->setPaused(false);
+            ++unpausedChans;
+        }
+    }
+    if (logDiag && (hadAllPaused || hadGlobPaused || bgPaused || globPaused || unpausedChans > 0)) {
+        skkbot2::log::info(
+            "[RENDER] audio unpause({}): allPaused={}->0 globFlag={} "
+            "bgGrp=(paused={} vol={:.2f}) globGrp=(paused={} vol={:.2f}) chansUnpaused={}",
+            where ? where : "?", hadAllPaused ? 1 : 0, hadGlobPaused ? 1 : 0,
+            bgPaused ? 1 : 0, bgVol, globPaused ? 1 : 0, globVol, unpausedChans);
+    }
+}
+
 bool tickPendingMusicRestart() {
     if (!s_musicRestartPending.load()) {
         return false;
@@ -113,14 +163,22 @@ bool tickPendingMusicRestart() {
     skkbot2::render::Renderer::get().noteMusicRestartFired();
     pl->startMusic();
     if (auto* engine = FMODAudioEngine::get()) {
+        const double songOffset = pl->m_levelSettings ? pl->m_levelSettings->m_songOffset : 0.0;
+        const unsigned int targetMs = static_cast<unsigned int>(
+            std::max(0.0, (songOffset + pl->m_gameState.m_levelTime) * 1000.0));
         engine->setBackgroundMusicVolume(engine->m_musicVolume);
+        Renderer::get().setInternalMusicSeek(true);
         engine->startMusic(0, 0, 0, 0, false, s_lastMusicId, false, false);
+        if (targetMs > 0) {
+            engine->setMusicTimeMS(targetMs, false, s_lastMusicId);
+        }
         engine->pauseAllAudio();
         engine->resumeAllAudio();
         engine->m_allAudioPaused = false;
-        skkbot2::log::info("AUDIO_RESTART_DEFERRED musicID={} vol={:.3f} "
+        Renderer::get().setInternalMusicSeek(false);
+        skkbot2::log::info("AUDIO_RESTART_DEFERRED musicID={} target={}ms vol={:.3f} "
                            "start+pause/resume",
-            s_lastMusicId, engine->m_musicVolume);
+            s_lastMusicId, targetMs, engine->m_musicVolume);
     } else {
         skkbot2::log::info("AUDIO_RESTART_DEFERRED musicID={}", s_lastMusicId);
     }
@@ -159,10 +217,32 @@ void FMODSystemUpdateHook(FMOD::System* self) {
                                             ac.sampleRate());
     int requiredSamples = static_cast<int>(std::llround(requiredDt * static_cast<double>(ac.sampleRate())));
     if (requiredSamples > maxSamplesThisCall) requiredSamples = maxSamplesThisCall;
+    const uint64_t cbBefore = ac.dspCallbackCount();
+    const int64_t dspBefore = ac.dspSamplesProduced();
     int processedSamples = 0;
     while (requiredSamples > processedSamples && processedSamples < 2000000) {
         self->update();
         processedSamples += static_cast<int>(bufferLength);
+    }
+    if (processedSamples > 0 && ac.pumpedSamples() == 0) {
+        int outType = -1;
+        FMOD_OUTPUTTYPE ot{};
+        if (self->getOutput(&ot) == FMOD_OK) outType = static_cast<int>(ot);
+        skkbot2::log::info(
+            "[RENDER] fmod-hook first pump: outType={} sr={} ch={} bufLen={} bufCnt={} reqDt={:.4f}s proc={}",
+            outType, ac.sampleRate(), ac.channels(), bufferLength, bufferCount, requiredDt, processedSamples);
+    }
+    const uint64_t cbDelta = ac.dspCallbackCount() - cbBefore;
+    const int64_t dspDelta = ac.dspSamplesProduced() - dspBefore;
+    if (processedSamples > 0 && (cbDelta == 0 || dspDelta != processedSamples)) {
+        static int s_dspMismatchWarn = 0;
+        if (s_dspMismatchWarn++ < 10) {
+            skkbot2::log::warn(
+                "[RENDER] fmod-hook DSP mismatch: processed={} dspDelta={} cbDelta={} "
+                "bufLen={} lastCbLen={} fmodT={:.4f}s pumpedT={:.4f}s",
+                processedSamples, dspDelta, cbDelta, bufferLength,
+                ac.lastDspCallbackLength(), ac.fmodTime(), ac.pumpedSeconds());
+        }
     }
     ac.onPumped(processedSamples);
 }
@@ -185,6 +265,7 @@ class $modify(CCDirector) {
             return;
         }
         if (pl->m_isPaused) {
+            renderer.setPausedAnimInterval(true);
             if (!renderer.levelPauseLogged()) {
                 renderer.noteLevelPaused();
                 skkbot2::log::info("[RENDER] level paused - recording held; "
@@ -194,6 +275,7 @@ class $modify(CCDirector) {
             CCDirector::drawScene();
             return;
         }
+        renderer.setPausedAnimInterval(false);
         if (renderer.levelPauseLogged()) {
             renderer.noteLevelResumed();
             skkbot2::log::info("[RENDER] level resumed - video and audio "
@@ -226,11 +308,11 @@ class $modify(CCDirector) {
                     break;
                 }
                 if (renderer.ringFull()) {
-                    break;
+                    renderer.waitForRingSpace(2);
                 }
                 if ((now - lastPoll) >= 0.016) {
                     this->m_pobOpenGLView->pollEvents();
-                    lastPoll = now;
+                    lastPoll = skkbot2::render::Renderer::nowWall();
                 }
             }
             const double now = skkbot2::render::Renderer::nowWall();
@@ -321,6 +403,15 @@ class $modify(PlayLayer) {
     }
 
     $override
+    void pauseGame(bool unfocused) {
+        auto& renderer = skkbot2::render::Renderer::get();
+        if (renderer.isRecording()) {
+            renderer.restoreViewForPauseMenu();
+        }
+        PlayLayer::pauseGame(unfocused);
+    }
+
+    $override
     void startMusic() {
         traceMusicStart("playLayer.startMusic", 0, 0);
         PlayLayer::startMusic();
@@ -379,8 +470,15 @@ class $modify(FMODAudioEngine) {
             if (!ac.shouldUpdateFmod()) {
                 return;
             }
+            auto* pl = PlayLayer::get();
+            if (!pl || !pl->m_isPaused) {
+                skkbot2::render::unpauseRenderAudio("fmod-update", false);
+            }
             ac.addFmodTime(dt);
             FMODAudioEngine::update(dt);
+            if (!pl || !pl->m_isPaused) {
+                skkbot2::render::unpauseRenderAudio("fmod-post-update", false);
+            }
             return;
         }
         FMODAudioEngine::update(dt);

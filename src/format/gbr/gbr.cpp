@@ -322,6 +322,13 @@ bool skk::gbr::toSkcMacro(const skk::gbr::Replay& replay, skc::Macro& out,
         return fail("gbr: " + reason);
     }
 
+    if (replay.rngSeed != 0) {
+        out.rngSeed = replay.rngSeed;
+        out.wireSeedStamp = 1;
+    } else {
+        out.wireSeedStamp = -1;
+    }
+
     if (!replay.subticks.empty()) {
         skkbot2::log::warn(
             "[GBR] '{}': dropped {} sub-tick offset(s) (SCBF precision) - SKC "
