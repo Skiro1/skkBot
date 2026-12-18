@@ -13,7 +13,7 @@ namespace skk::echo {
 
 inline constexpr size_t kMagicSize = 6;
 inline constexpr uint8_t kMinVersion = 3;
-inline constexpr uint8_t kMaxVersion = 4;
+inline constexpr uint8_t kMaxVersion = 6;
 
 inline constexpr uint8_t kFlagSamples = 1;
 inline constexpr uint8_t kFlagWholeFps = 2;
@@ -22,6 +22,7 @@ inline constexpr uint8_t kFlagUnrounded = 8;
 inline constexpr uint8_t kFlagSilicateVariance = 16;
 inline constexpr uint8_t kFlagLdmKnown = 32;
 inline constexpr uint8_t kFlagLdm = 64;
+inline constexpr uint8_t kFlagPhysics21 = 128;
 
 inline constexpr size_t kMaxActions = 1u * 1024u * 1024u;
 inline constexpr uint64_t kMaxRateChanges = 1ull << 16;
@@ -47,6 +48,9 @@ struct Replay {
     uint64_t attempts = 0;
     bool hasSeed = false;
     uint64_t seed = 0;
+    bool physics21 = false;
+    uint32_t legacySteps = 4;
+    bool hasLegacySteps = false;
     std::vector<Rate> rates;
     std::vector<Action> actions;
     std::string caution;

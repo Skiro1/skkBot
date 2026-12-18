@@ -638,6 +638,16 @@ $on_mod(Loaded) {
             stageName(), pf.failIdx, pf.expected, pf.decoded, pf.failDetail);
     }
 
+    {
+        std::string detail;
+        const bool ok = skk::skk3::stressTest100(&detail);
+        if (ok) {
+            logger.info("skk format stressTest100: OK - {}", detail);
+        } else {
+            logger.error("skk format stressTest100: FAILED - {}", detail);
+        }
+    }
+
     auto crc = skk::skk3::selfTestCrc();
     logger.info("skk3 crc-32c integrity self-test: ok={}{}", crc.ok,
         crc.ok ? "" : " detail=" + crc.detail);

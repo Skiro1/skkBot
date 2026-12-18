@@ -274,7 +274,19 @@ void PlayerStateRestorer::restoreState(PlayerObject* player, PlayerStateBundle c
         player->m_lastSpiderFlipTime = state.environment.lastSpiderFlipTime;
     }
 
-    player->updatePlayerArt();
+    if (player->m_mainLayer) {
+        const float wantFlip = player->m_isUpsideDown ? -1.0f : 1.0f;
+        const bool normalLike = player->m_isSwing || player->m_isBall || player->isInNormalMode();
+        const float wantScaleY = normalLike ? 1.0f : ((player->m_isSideways ? -1.0f : 1.0f) * wantFlip);
+        const float wantRot = player->m_isSideways ? -90.0f : 0.0f;
+        const float gotScaleY = player->m_mainLayer->getScaleY();
+        const float gotRot = player->m_mainLayer->getRotation();
+        if (std::abs(gotScaleY - wantScaleY) > 0.01f || std::abs(gotRot - wantRot) > 0.01f) {
+            player->updatePlayerArt();
+        }
+    } else {
+        player->updatePlayerArt();
+    }
 }
 
 void PlayerStateRestorer::restoreStructuralState(PlayerObject* player, PlayerStateBundle const& state) {
@@ -301,7 +313,19 @@ void PlayerStateRestorer::restoreStructuralState(PlayerObject* player, PlayerSta
     }
     player->m_isDead = state.flags.dead;
 
-    player->updatePlayerArt();
+    if (player->m_mainLayer) {
+        const float wantFlip = player->m_isUpsideDown ? -1.0f : 1.0f;
+        const bool normalLike = player->m_isSwing || player->m_isBall || player->isInNormalMode();
+        const float wantScaleY = normalLike ? 1.0f : ((player->m_isSideways ? -1.0f : 1.0f) * wantFlip);
+        const float wantRot = player->m_isSideways ? -90.0f : 0.0f;
+        const float gotScaleY = player->m_mainLayer->getScaleY();
+        const float gotRot = player->m_mainLayer->getRotation();
+        if (std::abs(gotScaleY - wantScaleY) > 0.01f || std::abs(gotRot - wantRot) > 0.01f) {
+            player->updatePlayerArt();
+        }
+    } else {
+        player->updatePlayerArt();
+    }
 }
 
 std::string PlayerStateRestorer::describeModeDivergence(

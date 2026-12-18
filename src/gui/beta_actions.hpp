@@ -7,7 +7,6 @@
 #include "format/GBR/gbr.hpp"
 #include "format/nhm/nhm.hpp"
 #include "format/xe/xe.hpp"
-#include "format/re4/re4.hpp"
 #include "format/ttrl/ttrl.hpp"
 #include "format/echo/echo.hpp"
 #include "format/ast/ast.hpp"
@@ -17,11 +16,13 @@
 #include <Geode/ui/Notification.hpp>
 #include <imgui.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 #ifdef GEODE_IS_WINDOWS
 #include <windows.h>
@@ -153,19 +154,18 @@ inline bool importForeignMacroIntoSkc(std::string const& ext,
             skkbot2::log::info("skkBot2: foreign import -> Timing Mode LOCK DELTA (auto)");
         }
         if (auto* engine = ReplayEngine::get()) {
-            if (macro.physics21 || macro.header.physics21) {
-                macro.physics21 = true;
-                macro.header.physics21 = true;
-                engine->physics21 = true;
-                Mod::get()->setSavedValue("gui_21_physics", true);
+            const bool macroPhysics21 = macro.physics21 || macro.header.physics21;
+            macro.physics21 = macroPhysics21;
+            macro.header.physics21 = macroPhysics21;
+            if (engine->physics21 != macroPhysics21) {
+                engine->physics21 = macroPhysics21;
+                Mod::get()->setSavedValue("gui_21_physics", macroPhysics21);
                 if (auto* pl = PlayLayer::get()) {
                     skkbot2::physics21::syncState(pl);
                 }
-                skkbot2::log::info("skkBot2: foreign import -> 2.1 Physics enabled (auto)");
-            } else if (engine->physics21) {
-                macro.physics21 = true;
-                macro.header.physics21 = true;
             }
+            skkbot2::log::info("skkBot2: foreign import -> 2.1 Physics {} (from macro)",
+                               macroPhysics21 ? "enabled" : "disabled");
         }
         return skk::skc::Bot::get().adopt(std::move(macro), n, levelId, levelName);
     };
@@ -195,19 +195,6 @@ inline bool importForeignMacroIntoSkc(std::string const& ext,
         if (!skk::xe::importFile(path, macro, nullptr, reason)) {
             skkbot2::log::error("[XE] import failed: {}", reason);
             return false;
-        }
-        return foreignAdopt(std::move(macro), name);
-    }
-    if (ext == ".re4") {
-        skk::skc::Macro macro;
-        skk::re4::Replay info;
-        std::string reason;
-        if (!skk::re4::importFile(path, macro, &info, reason)) {
-            skkbot2::log::error("[RE4] import failed: {}", reason);
-            return false;
-        }
-        if (!info.caution.empty()) {
-            Notification::create(info.caution, NotificationIcon::Warning)->show();
         }
         return foreignAdopt(std::move(macro), name);
     }
@@ -269,17 +256,74 @@ if (skk::gbr::looksLikeGbrByExtension(ext)) {
     return foreignAdopt(std::move(macro), name);
 }
 
-inline bool loadMacroIntoMemory(std::string const& name,
+enum class MacroLoadResult { Failed = 0, Loaded = 1, StartedAsync = 2 };
+
+inline MacroLoadResult loadMacroIntoMemory(std::string const& name,
                                std::string const& forcedExt = {}) {
     auto* engine = ReplayEngine::get();
 
     if (name.empty()) {
-        return false;
+        return MacroLoadResult::Failed;
     }
 
     if (engine && engine->engineMode != MODE_DISABLED) {
-        return false;
+        return MacroLoadResult::Failed;
     }
+
+    auto startAstImportAsync = [&](std::filesystem::path importPath, std::string importName) -> MacroLoadResult {
+        auto& guiSet = skkbot2::gui::get();
+        guiSet.macroBotType = Gui::MacroBotType::SKC;
+        Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(guiSet.macroBotType));
+
+        Notification::create(fmt::format("Importing AST: {}...", importName), NotificationIcon::Info)->show();
+
+        skk::skc::Macro macro;
+        skk::ast::Replay info;
+        std::string reason;
+        const bool ok = skk::ast::importFile(importPath, macro, &info, reason);
+        if (!ok) {
+            skkbot2::log::error("[AST] import failed: {}", reason);
+            Notification::create(fmt::format("Failed to load AST: {}", importName), NotificationIcon::Error)->show();
+            return MacroLoadResult::Failed;
+        }
+        auto* engine = ReplayEngine::get();
+        if (engine && engine->engineMode != MODE_DISABLED) {
+            skkbot2::log::warn("[AST] import finished but engine is active; skipping adopt for '{}'", importName);
+            Notification::create(fmt::format("AST imported but engine is active: {}", importName), NotificationIcon::Warning)->show();
+            return MacroLoadResult::Failed;
+        }
+        auto& gui = skkbot2::gui::get();
+        if (!gui.lockDelta || gui.realTime) {
+            gui.lockDelta = true;
+            gui.realTime = false;
+            Mod::get()->setSavedValue("gui_timing_lock_delta", true);
+            Mod::get()->setSavedValue("gui_timing_real_time", false);
+            dropCarry();
+            skkbot2::log::info("skkBot2: foreign import -> Timing Mode LOCK DELTA (auto)");
+        }
+        if (auto* engine2 = ReplayEngine::get()) {
+            const bool macroPhysics21 = macro.physics21 || macro.header.physics21;
+            macro.physics21 = macroPhysics21;
+            macro.header.physics21 = macroPhysics21;
+            if (engine2->physics21 != macroPhysics21) {
+                engine2->physics21 = macroPhysics21;
+                Mod::get()->setSavedValue("gui_21_physics", macroPhysics21);
+                if (auto* pl = PlayLayer::get()) skkbot2::physics21::syncState(pl);
+            }
+            skkbot2::log::info("skkBot2: foreign import -> 2.1 Physics {} (from macro)",
+                               macroPhysics21 ? "enabled" : "disabled");
+        }
+        if (!skk::skc::Bot::get().adopt(std::move(macro), importName, 0, {})) {
+            Notification::create(fmt::format("Failed to adopt AST: {}", importName), NotificationIcon::Error)->show();
+            return MacroLoadResult::Failed;
+        }
+        if (!info.caution.empty()) {
+            Notification::create(info.caution, NotificationIcon::Warning, NOTIFICATION_LONG_TIME)->show();
+        }
+        Notification::create(fmt::format("Macro loaded: {}", importName), NotificationIcon::Success)->show();
+        gui.refreshMacroList();
+        return MacroLoadResult::Loaded;
+    };
 
     std::string baseName = name;
     std::string effectiveExt = forcedExt;
@@ -290,7 +334,7 @@ inline bool loadMacroIntoMemory(std::string const& name,
             return static_cast<char>(std::tolower(c));
         });
         if (candExt == ".skk" || candExt == ".skc" || candExt == ".gdr2" || candExt == ".slc" ||
-            candExt == ".nhm" || candExt == ".xe" || candExt == ".re4" || candExt == ".ttrl" ||
+            candExt == ".nhm" || candExt == ".xe" || candExt == ".ttrl" ||
             candExt == ".echo" || candExt == ".ast" || candExt == ".gbr" || candExt == ".brrr") {
             if (effectiveExt.empty()) effectiveExt = candExt;
             baseName = baseName.substr(0, dotPos);
@@ -308,7 +352,6 @@ inline bool loadMacroIntoMemory(std::string const& name,
     auto fileGbrPlain = dir / skk::stringToPath(baseName + ".gbr");
     auto fileNhm = dir / skk::stringToPath(baseName + ".nhm");
     auto fileXe = dir / skk::stringToPath(baseName + ".xe");
-    auto fileRe4 = dir / skk::stringToPath(baseName + ".re4");
     auto fileTtrl = dir / skk::stringToPath(baseName + ".ttrl");
     auto fileEcho = dir / skk::stringToPath(baseName + ".echo");
     auto fileAst = dir / skk::stringToPath(baseName + ".ast");
@@ -319,7 +362,7 @@ inline bool loadMacroIntoMemory(std::string const& name,
     if (!effectiveExt.empty()) {
         const bool isForeign = effectiveExt == ".gdr2" || effectiveExt == ".slc" ||
                                effectiveExt == ".nhm" || effectiveExt == ".xe" ||
-                               effectiveExt == ".re4" || effectiveExt == ".ttrl" ||
+                               effectiveExt == ".ttrl" ||
                                effectiveExt == ".echo" ||
                                effectiveExt == ".ast" ||
                                skk::gbr::looksLikeGbrByExtension(effectiveExt);
@@ -327,12 +370,17 @@ inline bool loadMacroIntoMemory(std::string const& name,
             gui.macroBotType = Gui::MacroBotType::SKC;
             Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));
             if (isForeign) {
-                return importForeignMacroIntoSkc(effectiveExt, dir / skk::stringToPath(baseName + effectiveExt), baseName);
+                if (effectiveExt == ".ast") {
+                    return startAstImportAsync(dir / skk::stringToPath(baseName + effectiveExt), baseName);
+                }
+                return importForeignMacroIntoSkc(effectiveExt, dir / skk::stringToPath(baseName + effectiveExt), baseName)
+                    ? MacroLoadResult::Loaded : MacroLoadResult::Failed;
             }
-            return skk::skc::Bot::get().load(dir / skk::stringToPath(baseName + ".skc"));
+            return skk::skc::Bot::get().load(dir / skk::stringToPath(baseName + ".skc"))
+                ? MacroLoadResult::Loaded : MacroLoadResult::Failed;
         }
         std::unique_ptr<SkMacro> exact(SkMacro::loadFromPath(dir / skk::stringToPath(baseName + ".skk")));
-        if (!exact) return false;
+        if (!exact) return MacroLoadResult::Failed;
         gui.macroBotType = Gui::MacroBotType::SKK;
         Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));
         delete engine->activeSk;
@@ -346,25 +394,29 @@ inline bool loadMacroIntoMemory(std::string const& name,
         engine->storedRestorePoints.clear();
         engine->practiceFixQueue =
             skk::bridge::wireToBundles(engine->activeSk->practiceFixCheckpoints, exactTps);
-        return true;
+        return MacroLoadResult::Loaded;
     }
 
     if (preferSkc && fs::exists(fileSkc)) {
-        return skk::skc::Bot::get().load(fileSkc);
+        return skk::skc::Bot::get().load(fileSkc) ? MacroLoadResult::Loaded : MacroLoadResult::Failed;
     }
-    for (const auto& pair : {std::pair{fileGdr2, ".gdr2"}, std::pair{fileSlc, ".slc"}, std::pair{fileGbrPlain, ".gbr"}, std::pair{fileGbr, ".brrr"}, std::pair{fileNhm, ".nhm"}, std::pair{fileXe, ".xe"}, std::pair{fileRe4, ".re4"}, std::pair{fileTtrl, ".ttrl"},
+    for (const auto& pair : {std::pair{fileGdr2, ".gdr2"}, std::pair{fileSlc, ".slc"}, std::pair{fileGbrPlain, ".gbr"}, std::pair{fileGbr, ".brrr"}, std::pair{fileNhm, ".nhm"}, std::pair{fileXe, ".xe"}, std::pair{fileTtrl, ".ttrl"},
                        std::pair{fileEcho, ".echo"},
                        std::pair{fileAst, ".ast"}}) {
         if (fs::exists(pair.first)) {
             gui.macroBotType = Gui::MacroBotType::SKC;
             Mod::get()->setSavedValue("gui_macro_bot_type",
                                       static_cast<int>(gui.macroBotType));
-            return importForeignMacroIntoSkc(pair.second, pair.first, name);
+            if (pair.second == std::string(".ast")) {
+                return startAstImportAsync(pair.first, name);
+            }
+            return importForeignMacroIntoSkc(pair.second, pair.first, name)
+                ? MacroLoadResult::Loaded : MacroLoadResult::Failed;
         }
     }
     if (!preferSkc && fs::exists(fileSkk)) {
         std::unique_ptr<SkMacro> macro(SkMacro::loadFromPath(fileSkk));
-        if (!macro) return false;
+        if (!macro) return MacroLoadResult::Failed;
         delete engine->activeSk;
         engine->activeSk = macro.release();
         ++engine->macroGeneration;
@@ -377,19 +429,19 @@ inline bool loadMacroIntoMemory(std::string const& name,
         skkbot2::log::info("P1 load(GUI): macro loaded practiceFixCheckpoints={} queueSize={}",
                            engine->activeSk->practiceFixCheckpoints.size(),
                            engine->practiceFixQueue.size());
-        return true;
+        return MacroLoadResult::Loaded;
     }
 
     if (fs::exists(fileSkc)) {
         gui.macroBotType = Gui::MacroBotType::SKC;
         Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));
-        return skk::skc::Bot::get().load(fileSkc);
+        return skk::skc::Bot::get().load(fileSkc) ? MacroLoadResult::Loaded : MacroLoadResult::Failed;
     }
     if (fs::exists(fileSkk)) {
         gui.macroBotType = Gui::MacroBotType::SKK;
         Mod::get()->setSavedValue("gui_macro_bot_type", static_cast<int>(gui.macroBotType));
         std::unique_ptr<SkMacro> macro(SkMacro::loadFromPath(fileSkk));
-        if (!macro) return false;
+        if (!macro) return MacroLoadResult::Failed;
         delete engine->activeSk;
         engine->activeSk = macro.release();
         ++engine->macroGeneration;
@@ -402,10 +454,10 @@ inline bool loadMacroIntoMemory(std::string const& name,
         skkbot2::log::info("P1 load(GUI): macro loaded practiceFixCheckpoints={} queueSize={}",
                            engine->activeSk->practiceFixCheckpoints.size(),
                            engine->practiceFixQueue.size());
-        return true;
+        return MacroLoadResult::Loaded;
     }
 
-    return false;
+    return MacroLoadResult::Failed;
 }
 
 inline void armPlayback(std::string const& name) {
@@ -425,11 +477,17 @@ inline void armPlayback(std::string const& name) {
         if (!name.empty() && bot.getMacroName() != name) {
             auto dir = skkbot2::paths::replays();
             if (!bot.load(dir / skk::stringToPath(name + ".skc"))) {
-                if (!loadMacroIntoMemory(name)) {
+                const auto loadRes = loadMacroIntoMemory(name);
+                if (loadRes == MacroLoadResult::Failed) {
                     skkbot2::log::error(
                         "[SKC] PLAY: cannot load any '{}.skc/.skk/.slc/... "
                         "from {}' - no such library entry",
                         name, skk::pathToUtf8(dir));
+                } else if (loadRes == MacroLoadResult::StartedAsync) {
+                    skkbot2::log::info(
+                        "[SKC] PLAY: AST import started async for '{}' - press Play again after import finishes",
+                        name);
+                    return;
                 }
             }
         } else if (name.empty()) {

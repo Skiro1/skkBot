@@ -5,7 +5,7 @@ that replaces the cocos frontend of the old skkBot.
 
 ## Features
 - **Input-first macro recording/playback** with per-substep (sub-tick) input dispatch
-  through GD's native pipeline (`.skk`, SKK3 format)
+  through GD's native pipeline (`.skk`, SKK4 format, SKK3-compatible)
 - **LockDelta**: physics-delta freeze (`warp*physicsDt` per substep, step-grid hooks) —
   verified playback at 1.00–1.13 plan/tick; Lock Delta / Real Time selectable in the UI
 - **Accuracy levels**: Vanilla and CBS (Click-Between-Steps) + COS helper (vanilla GD
@@ -20,12 +20,11 @@ that replaces the cocos frontend of the old skkBot.
   frame stepper (forward, keybinds), dead-cell hold-sync on checkpoints
 - **Checkpoint system** with `PlayerStateBundle` (54 fields) and Rubber-Banding reconcile
 - **Supported Macro Formats**:
-  - **.skk (SKK3)**: native state-verified binary format with physics snapshots, checkpoints,
-    persistence attempts, triple-RNG boundaries, stored attempt seed, and target display FPS (Recording & Playback).
+  - **.skk (SKK4, SKK3-compatible)**: native state-verified binary format with physics snapshots, checkpoints,
+    persistence attempts, triple-RNG boundaries, stored attempt seed, and target display FPS (Recording & Playback). SKK4 is saved by default with finer per-frame XY precision; SKK3 v7 macros load/play back.
   - **.skc (SKC)**: ultra-compressed inputs-only format (~1–2 bytes/action) using adaptive
     range coding without heavy physics snapshots (Recording & Playback, including playback
     from mid-level; stores the attempt seed for bit-exact RNG; v5 compression).
-  - **Third-Party Formats (Playback only)**: Echo (`.echo`), Astral (`.ast`), GucciBot (`.gbr`), GDR2 (MegaHack, EclipseMenu) (`.gdr2`), GDH (`.re4`), Neverhook (`.nhm`), Silicate (`.slc`), ToastyReplay Lite (`.ttrl`), Xenon (`.xe`). External physics injection is safely ignored.
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
   **CUDA Zero-Copy Direct Interop** (zero-overhead VRAM -> NVENC transfer), **Fast Render mode**
   (xdNako-style present skip, uncapped FPS),
@@ -45,7 +44,7 @@ that replaces the cocos frontend of the old skkBot.
   with Fill/Fit/Stretch/Center/Tile modes, alignment and rotation; active with Blur and
   Solid off), and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
-  Wave Trail Fix (draw + drag fixes), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
+  Wave Trail Fix (draw fix), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
   and **Frame Window Counter** (subframe/NaN GD & default bands,
   in-world jump markers, dynamic ms/Hz timing HUD with auto-fade, and per-frame SFX 0f–6f
   with independent volume and video render audio capture)
@@ -74,7 +73,6 @@ compatibility):
 - **[Echo](https://echogd.com/)** — replay codec ideas, drift detection, step tracing, timing insights
 - **[EclipseMenu](https://eclipse.menu/)** — GDR2 macro format compatibility
 - **[frame-window-counter](https://github.com/C0nscious/frame-window-counter)** by C0nscious — frame window analysis and visual counter insights
-- **[GDH](https://gitlab.com/tobyadd/GDH/-/releases)** — replay format compatibility
 - **[GucciBot](https://github.com/Nigelx1/GucciBot)** — GBR format, practice range & tooling concepts
 - **[NaN GD](https://www.youtube.com/@nandl)** — original inspiration for the visual Frame Window Counter UI, subframe counting methodology (240Hz CBF frame windows), and live ms & Hz readout styling
 - **[Neverhook](https://github.com/DeMaxi1337/Neverhook)** — replay format compatibility

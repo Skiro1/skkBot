@@ -7,7 +7,7 @@ renderer using bundled FFmpeg — no extra downloads needed.
 
 ## Features
 - **Input-first macro recording/playback** with per-substep (sub-tick) input dispatch
-  through GD's native pipeline (`.skk`, SKK3 format)
+  through GD's native pipeline (`.skk`, SKK4 format, SKK3-compatible)
 - **LockDelta**: physics-delta freeze (`warp*physicsDt` per substep, step-grid hooks) —
   verified playback at 1.00–1.13 plan/tick; **Lock Delta / Real Time timing modes**
   selectable in the UI
@@ -24,9 +24,9 @@ renderer using bundled FFmpeg — no extra downloads needed.
   fix for broken objects), frame stepper (forward, keybinds)
 - **Checkpoint system** with `PlayerStateBundle` (54 fields) and Rubber-Banding reconcile,
   hold-restore after checkpoint restore
-- **Single macro format `.skk` (SKK3)**: zstd-22 compression, dense wire encoding
+- **Macro format `.skk` (SKK4, SKK3-compatible)**: zstd-22 compression, dense wire encoding
   (varint/zigzag/XOR + RLE), per-frame delta layout, checkpoints, persistence,
-  triple-RNG boundaries, stored attempt seed, target display FPS
+  triple-RNG boundaries, stored attempt seed, target display FPS; SKK4 saves by default with finer per-frame XY precision, SKK3 v7 macros load/play back
 - **Ultra-compressed `.skc` format**: inputs-only (~1–2 bytes/action) adaptive
   range coding with LZ phrase prediction, stores the attempt seed for bit-exact
   RNG, supports playback from mid-level (Recording & Playback)
@@ -48,7 +48,7 @@ renderer using bundled FFmpeg — no extra downloads needed.
   folder, with Fill/Fit/Stretch/Center/Tile modes, alignment and rotation; active with
   Blur and Solid off), and classic window fallback
 - **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
-  Wave Trail Fix (draw + drag fixes), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
+  Wave Trail Fix (draw fix), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
   and **Frame Window Counter** (subframe/NaN GD & default bands,
   in-world jump markers, dynamic ms/Hz timing HUD with auto-fade, and per-frame SFX 0f–6f
   with independent volume and video render audio capture)
@@ -87,7 +87,7 @@ This mod won't load together with:
 - `syzzi.click_between_frames`
 
 ## Formats
-- **.skk** (SKK3) — native binary format: input events with per-substep click phases, per-frame physics + camera data, checkpoints, persistence attempts, RNG boundaries, and target display FPS. Supports both recording and playback. Only the latest format is supported — old files must be re-recorded.
+- **.skk** (SKK4, SKK3-compatible) — native binary format: input events with per-substep click phases, per-frame physics + camera data, checkpoints, persistence attempts, RNG boundaries, and target display FPS. SKK4 is saved by default (finer per-frame XY precision); SKK3 v7 macros are supported for loading/playback.
 - **.skc** (SKC) — ultra-compressed inputs-only format: range-coded compact macro stream
   (~1–2 bytes per action) without heavy physics snapshots. Supports both recording and
   playback, including playback starting from mid-level; stores the attempt seed for
@@ -98,7 +98,6 @@ This mod won't load together with:
   - Astral (`.ast`)
   - GucciBot (`.gbr`)
   - GDR2 (MegaHack, EclipseMenu) (`.gdr2`)
-  - GDH (`.re4`)
   - Neverhook (`.nhm`)
   - Silicate (`.slc`)
   - ToastyReplay Lite (`.ttrl`)

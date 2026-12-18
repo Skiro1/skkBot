@@ -247,21 +247,39 @@ std::vector<uint8_t> SkMacro::serializeSKK3() const {
         macro3.setupRngSeed = 0;
         macro3.rngSeed = 0;
     }
-    return skk::skk3::serialize(macro3);
+    skkbot2::log::info("[SKK] serialize: writing SKK4 (inputs={} anchors={} perFrames={} tps={:.3f} seedInFile={})",
+        macro3.inputs.size(),
+        macro3.anchors.size(),
+        macro3.perFrames.size(),
+        macro3.framerateHint,
+        seedInFile ? 1 : 0);
+    auto bytes = skk::skk3::serialize(macro3);
+    skkbot2::log::info("[SKK] serialize: SKK4 bytes={}", bytes.size());
+    return bytes;
 }
 
 SkMacro* SkMacro::deserialize(std::vector<uint8_t> const& data) {
-    if (data.size() >= 4 && std::memcmp(data.data(), "SKK3", 4) == 0) {
+    const bool isSkK3 = data.size() >= 4 && std::memcmp(data.data(), "SKK3", 4) == 0;
+    const bool isSkK4 = data.size() >= 4 && std::memcmp(data.data(), "SKK4", 4) == 0;
+    if (isSkK3 || isSkK4) {
+        skkbot2::log::info("[SKK] deserialize: detected {} container ({} bytes)", isSkK4 ? "SKK4" : "SKK3", data.size());
         std::string error;
         auto macro = skk::skk3::deserialize(data, &error);
         if (!macro) {
-            skkbot2::log::debug("SKK3 parser rejected replay data: {}", error);
+            skkbot2::log::error("[SKK] {} parser rejected replay data: {}", isSkK4 ? "SKK4" : "SKK3", error);
             return nullptr;
         }
-        return new SkMacro(skk::skk3::toSkMacro(*macro));
+        auto* out = new SkMacro(skk::skk3::toSkMacro(*macro));
+        skkbot2::log::info("[SKK] {} loaded: inputs={} anchors={} perFrames={} tps={:.3f}",
+            isSkK4 ? "SKK4" : "SKK3",
+            out->inputs.size(),
+            out->anchors.size(),
+            out->perFrames.size(),
+            out->framerate);
+        return out;
     }
 
-    skkbot2::log::debug("Unsupported replay format: only SKK3 files are supported");
+    skkbot2::log::warn("[SKK] Unsupported replay format: expected SKK3/SKK4");
     return nullptr;
 }
 

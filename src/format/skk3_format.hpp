@@ -12,7 +12,9 @@ class SkMacro;
 
 namespace skk::skk3 {
 
-inline constexpr uint16_t kWireVersion = 7;
+inline constexpr uint16_t kWireVersion = 8;
+inline constexpr uint16_t kWireVersionSKK3 = 7;
+inline constexpr uint16_t kWireVersionSKK4 = 8;
 inline constexpr uint64_t kNativeSourceFormatId = 0x00000000FFFF0003ull;
 
 enum Flags : uint32_t {
@@ -221,10 +223,12 @@ struct Macro {
 
 struct WriteOptions {
     bool compressPayload = true;
+    bool legacySKK3 = false;
 };
 
 std::vector<uint8_t> serialize(Macro const& macro, WriteOptions options = {});
 std::optional<Macro> deserialize(std::vector<uint8_t> const& data, std::string* error = nullptr);
+bool stressTest100(std::string* detail = nullptr);
 double maxSourceTps(Macro const& macro);
 Macro fromSkMacro(SkMacro const& macro);
 SkMacro toSkMacro(Macro const& macro);

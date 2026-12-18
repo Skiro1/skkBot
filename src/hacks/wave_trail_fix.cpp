@@ -23,8 +23,7 @@ static bool fixEnabled() {
 }
 
 static bool dragEnabled() {
-    auto* engine = ReplayEngine::get();
-    return engine && engine->waveTrailFix && engine->waveTrailDragFix;
+    return false;
 }
 
 static bool drawEnabled() {
@@ -812,8 +811,19 @@ void update(float deltaFactor) {
     }
 
     void placeStreakPoint(cocos2d::CCPoint pos) {
-        if (skk::wavetrail::dragEnabled() && m_isDart && m_gameLayer) {
+        const bool dragActive =
+            skk::wavetrail::dragEnabled() && skk::wavetrail::trailContextActive() &&
+            m_isDart && !m_isHidden && m_gameLayer;
+        if (dragActive) {
+            if (LevelEditorLayer::get()) {
+                const bool playtesting = static_cast<int>(m_gameLayer->m_playbackMode) != 0;
+                if (!playtesting) {
+                    PlayerObject::placeStreakPoint(pos);
+                    return;
+                }
+            }
             ++skk::wavetrail::g_wt.placeSuppressed;
+            m_justPlacedStreak = false;
             return;
         }
         PlayerObject::placeStreakPoint(pos);

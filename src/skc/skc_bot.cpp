@@ -1218,18 +1218,18 @@ bool Bot::adopt(Macro macro, std::string const& name, uint32_t levelId,
     PracticeFix::get().clear();
     m_macro = std::move(macro);
     if (auto* engine = ReplayEngine::get()) {
-        if (engine->physics21) {
-            m_macro.physics21 = true;
-            m_macro.header.physics21 = true;
-        } else if (m_macro.physics21 || m_macro.header.physics21) {
-            m_macro.physics21 = true;
-            m_macro.header.physics21 = true;
-            engine->physics21 = true;
-            Mod::get()->setSavedValue("gui_21_physics", true);
+        const bool macroPhysics21 = m_macro.header.physics21 || m_macro.physics21;
+        m_macro.physics21 = macroPhysics21;
+        m_macro.header.physics21 = macroPhysics21;
+        if (engine->physics21 != macroPhysics21) {
+            engine->physics21 = macroPhysics21;
+            Mod::get()->setSavedValue("gui_21_physics", macroPhysics21);
             if (auto* pl = PlayLayer::get()) {
                 skkbot2::physics21::syncState(pl);
             }
         }
+        skkbot2::log::info("[SKC] adopt -> 2.1 Physics {} (from macro)",
+                           macroPhysics21 ? "enabled" : "disabled");
     }
     m_inputIndex = 0;
     journalResetCursor();

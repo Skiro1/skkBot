@@ -1,3 +1,19 @@
+# v0.1.81 (2026-12-18)
+SKK4 format (SKK3-compatible), SKK playback fixes, and macro import fixes.
+
+## Improvements
+- **SKK4 macro format (SKK3-compatible)**: new SKK4 container (saved by default) with finer per-frame XY precision and double-precision position fields for better playback precision; existing SKK3 v7 macros still load and play back.
+
+## Fixes
+- **Fixed ball rotation spinning the wrong way during SKK playback**: ball `rotationSpeed` is cleared before/after rotation pinning so GD doesn't apply a live spin during the tick before reconcile snaps to the recorded rotation (P1/P2).
+- **Fixed SKK ground jump animations on playback**: post-collision repin no longer overwrites `m_isOnGround` on normal ticks, so robot fire/jump and other ground jump animations are no longer suppressed.
+- **Fixed animation stomping on restore**: `updatePlayerArt()` refresh is gated to actual stale visual / gravity-upside-down changes.
+- **Fixed foreign macro import 2.1 physics mode**: imported macros now apply the source macro's 2.1 physics flag (Echo v3+ read, accepts v5/v6).
+- **Fixed .ast WASM import**: WASM import runs on the main thread with proper WAMR thread environment/init handling.
+- **Wave Trail fix**: removed broken Drag Fix and kept Draw Fix only.
+
+---
+
 # v0.1.8 (2026-12-14)
 Render speed/stability update, Layout Mode rework, and Seed/GUI fixes.
 
@@ -18,6 +34,7 @@ Render speed/stability update, Layout Mode rework, and Seed/GUI fixes.
 ## Known issues
 - **Latest render fixes need a live GD retest** (pause/resume, StartPos audio, shakes, and software codecs on different PCs, including Intel iGPU/QSV setups).
 
+---
 # v0.1.75 (2026-12-11)
 Custom panel background (image + animated GIF) in Cosmetics and a background texture lifetime fix.
 

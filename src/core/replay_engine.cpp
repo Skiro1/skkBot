@@ -666,12 +666,16 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
             if (d2 <= 0.25f) {
                 return;
             }
-            skkbot2::log::info("postCollision repin {}: tick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
-                who, effectiveTick, p->getPositionX(), p->getPositionY(), x, y, std::sqrt(d2));
+            constexpr float kClampDist2 = 20.0f * 20.0f;
+            bool const clampDisturbed = d2 > kClampDist2;
+            if (clampDisturbed) {
+                skkbot2::log::info("postCollision repin {} (clamp): tick={} cur=({:.1f},{:.1f})->pin({:.1f},{:.1f}) dist={:.1f}",
+                    who, effectiveTick, p->getPositionX(), p->getPositionY(), x, y, std::sqrt(d2));
+                p->m_isOnGround = onG;
+            }
             pinPlayerPosition(p, { x, y });
             p->m_yVelocity = vy;
             p->m_yVelocityBeforeSlope = vyb;
-            p->m_isOnGround = onG;
         };
         if (engine->postCollisionPinP1 && object == m_player1) {
             repin(object, engine->postCollisionPinP1x, engine->postCollisionPinP1y,
@@ -1237,13 +1241,19 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     engine->renderDriftLastLogTick = rpf.tick;
                     const double rvy = m_player1->m_yVelocity;
                     const float rrot = m_player1->getRotation();
+                    const float rdrot = std::abs(rrot - rpf.p1rot);
+                    if (rdrot > engine->renderDriftMaxRot) {
+                        engine->renderDriftMaxRot = rdrot;
+                        engine->renderDriftMaxRotTick = rpf.tick;
+                    }
                     skkbot2::log::info(
                         "RENDER-drift: tick={} pfIdx={}/{} live=({:.1f},{:.1f}) pf=({:.1f},{:.1f}) dx={:.3f} dy={:.3f} "
-                        "dvy={:.3f} drot={:.1f} rot={:.1f}->{:.1f} (max {:.3f}@{})",
+                        "dvy={:.3f} drot={:.1f} rot={:.1f}->{:.1f} (max {:.3f}@{} maxDrot {:.1f}@{})",
                         rpf.tick, ri - 1, rdriftFrames->size(),
                         rpx, rpy, rpf.p1x, rpf.p1y,
                         rdx, rdy, rvy - rpf.p1vy, rrot - rpf.p1rot,
-                        rpf.p1rot, rrot, engine->renderDriftMax, engine->renderDriftMaxTick);
+                        rpf.p1rot, rrot, engine->renderDriftMax, engine->renderDriftMaxTick,
+                        engine->renderDriftMaxRot, engine->renderDriftMaxRotTick);
                 }
             }
         }
@@ -2127,6 +2137,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 pinPlayerPosition(playLayer->m_player1, { pfPrev->p1x, pfPrev->p1y });
                 playLayer->m_player1->m_yVelocity = pfPrev->p1vy;
                 playLayer->m_player1->m_yVelocityBeforeSlope = pfPrev->p1vyb;
+                if (playLayer->m_player1->m_isBall) {
+                    playLayer->m_player1->m_rotationSpeed = 0.f;
+                }
                 playLayer->m_player1->setRotation(pfPrev->p1rot);
                 if (effectiveTick < gTraceWindowEnd) {
                     logP1TraceLine(
@@ -2159,6 +2172,10 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 pinPlayerPosition(playLayer->m_player2, { pfPrev->p2x, pfPrev->p2y });
                 playLayer->m_player2->m_yVelocity = pfPrev->p2vy;
                 playLayer->m_player2->m_yVelocityBeforeSlope = pfPrev->p2vyb;
+                if (playLayer->m_player2->m_isBall) {
+                    playLayer->m_player2->m_rotationSpeed = 0.f;
+                }
+                playLayer->m_player2->setRotation(pfPrev->p2rot);
             }
         }
     }
@@ -2321,6 +2338,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                 playLayer->m_player1->m_yVelocity = pf.p1vy;
                 playLayer->m_player1->m_yVelocityBeforeSlope = pf.p1vyb;
                 playLayer->m_player1->setRotation(pf.p1rot);
+                if (playLayer->m_player1->m_isBall) {
+                    playLayer->m_player1->m_rotationSpeed = 0.f;
+                }
                 {
                     const bool wantGravNeg = (pf.p1vis & kVisualGravityNegative) != 0;
                     const bool wantUD      = (pf.p1vis & kVisualUpsideDown) != 0;
@@ -2340,7 +2360,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                                 mainY, playLayer->m_player1 ? playLayer->m_player1->m_vehicleSize : 0.f);
                         }
                     }
-                    if (curGravNeg != wantGravNeg) {
+                    const bool changedGrav = (curGravNeg != wantGravNeg);
+                    const bool changedUD = (curUD != wantUD);
+                    if (changedGrav) {
                         double mag = std::abs(playLayer->m_player1->m_gravity);
                         if (mag < 0.001) mag = 1.0;
                         playLayer->m_player1->m_gravity = wantGravNeg ? -mag : mag;
@@ -2348,22 +2370,37 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                             playLayer->m_player1->m_wasRobotJump = false;
                         }
                     }
-                    if (curUD != wantUD) {
+                    if (changedUD) {
                         playLayer->m_player1->m_isUpsideDown = wantUD;
                         playLayer->m_player1->m_stateFlipGravity = wantUD ? 1 : 0;
                     }
                     {
-                        float const mainYBefore = playLayer->m_player1->m_mainLayer
-                            ? playLayer->m_player1->m_mainLayer->getScaleY() : -9.f;
-                        playLayer->m_player1->updatePlayerArt();
-                        float const mainYAfter = playLayer->m_player1->m_mainLayer
-                            ? playLayer->m_player1->m_mainLayer->getScaleY() : -9.f;
-                        if (curGravNeg != wantGravNeg || curUD != wantUD || mainYBefore != mainYAfter) {
+                        auto* po = playLayer->m_player1;
+                        bool needArt = changedGrav || changedUD;
+                        float mainYBefore = -9.f;
+                        float wantScaleY = 0.f;
+                        float wantRot = 0.f;
+                        if (po->m_mainLayer) {
+                            mainYBefore = po->m_mainLayer->getScaleY();
+                            const float wantFlip = wantUD ? -1.0f : 1.0f;
+                            const bool normalLike = po->m_isSwing || po->m_isBall || po->isInNormalMode();
+                            wantScaleY = normalLike ? 1.0f : ((po->m_isSideways ? -1.0f : 1.0f) * wantFlip);
+                            wantRot = po->m_isSideways ? -90.0f : 0.0f;
+                            if (!needArt) {
+                                const float gotRot = po->m_mainLayer->getRotation();
+                                needArt = (std::abs(mainYBefore - wantScaleY) > 0.01f) ||
+                                          (std::abs(gotRot - wantRot) > 0.01f);
+                            }
+                        }
+                        if (needArt) {
+                            po->updatePlayerArt();
+                            float const mainYAfter = po->m_mainLayer ? po->m_mainLayer->getScaleY() : -9.f;
                             skkbot2::log::debug(
-                                "RECON vis-grav: tick={} pfTick={} p1 want(g={} ud={}) mainY {:.2f}->{:.2f}",
+                                "RECON vis-grav: tick={} pfTick={} p1 want(g={} ud={}) mainY {:.2f}->{:.2f} wantY={:.2f} changed(g={} ud={})",
                                 effectiveTick, pf.tick,
                                 wantGravNeg ? 1 : 0, wantUD ? 1 : 0,
-                                mainYBefore, mainYAfter);
+                                mainYBefore, mainYAfter, wantScaleY,
+                                changedGrav ? 1 : 0, changedUD ? 1 : 0);
                         }
                     }
                 }
@@ -2386,6 +2423,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     playLayer->m_player2->m_yVelocity = pf.p2vy;
                     playLayer->m_player2->m_yVelocityBeforeSlope = pf.p2vyb;
                     playLayer->m_player2->setRotation(pf.p2rot);
+                    if (playLayer->m_player2->m_isBall) {
+                        playLayer->m_player2->m_rotationSpeed = 0.f;
+                    }
                     engine->postCollisionPinP2 = true;
                     engine->postCollisionPinP2x = pf.p2x;
                     engine->postCollisionPinP2y = pf.p2y;
@@ -2416,7 +2456,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                                 static_cast<int>(pf.p2vis));
                         }
                     }
-                    if (curGravNeg != wantGravNeg) {
+                    const bool changedGrav = (curGravNeg != wantGravNeg);
+                    const bool changedUD = (curUD != wantUD);
+                    if (changedGrav) {
                         double mag = std::abs(playLayer->m_player2->m_gravity);
                         if (mag < 0.001) mag = 1.0;
                         playLayer->m_player2->m_gravity = wantGravNeg ? -mag : mag;
@@ -2424,22 +2466,37 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                             playLayer->m_player2->m_wasRobotJump = false;
                         }
                     }
-                    if (curUD != wantUD) {
+                    if (changedUD) {
                         playLayer->m_player2->m_isUpsideDown = wantUD;
                         playLayer->m_player2->m_stateFlipGravity = wantUD ? 1 : 0;
                     }
                     {
-                        float const mainYBefore = playLayer->m_player2->m_mainLayer
-                            ? playLayer->m_player2->m_mainLayer->getScaleY() : -9.f;
-                        playLayer->m_player2->updatePlayerArt();
-                        float const mainYAfter = playLayer->m_player2->m_mainLayer
-                            ? playLayer->m_player2->m_mainLayer->getScaleY() : -9.f;
-                        if (curGravNeg != wantGravNeg || curUD != wantUD || mainYBefore != mainYAfter) {
+                        auto* po = playLayer->m_player2;
+                        bool needArt = changedGrav || changedUD;
+                        float mainYBefore = -9.f;
+                        float wantScaleY = 0.f;
+                        float wantRot = 0.f;
+                        if (po->m_mainLayer) {
+                            mainYBefore = po->m_mainLayer->getScaleY();
+                            const float wantFlip = wantUD ? -1.0f : 1.0f;
+                            const bool normalLike = po->m_isSwing || po->m_isBall || po->isInNormalMode();
+                            wantScaleY = normalLike ? 1.0f : ((po->m_isSideways ? -1.0f : 1.0f) * wantFlip);
+                            wantRot = po->m_isSideways ? -90.0f : 0.0f;
+                            if (!needArt) {
+                                const float gotRot = po->m_mainLayer->getRotation();
+                                needArt = (std::abs(mainYBefore - wantScaleY) > 0.01f) ||
+                                          (std::abs(gotRot - wantRot) > 0.01f);
+                            }
+                        }
+                        if (needArt) {
+                            po->updatePlayerArt();
+                            float const mainYAfter = po->m_mainLayer ? po->m_mainLayer->getScaleY() : -9.f;
                             skkbot2::log::debug(
-                                "RECON vis-grav: tick={} pfTick={} p2 want(g={} ud={}) mainY {:.2f}->{:.2f}",
+                                "RECON vis-grav: tick={} pfTick={} p2 want(g={} ud={}) mainY {:.2f}->{:.2f} wantY={:.2f} changed(g={} ud={})",
                                 effectiveTick, pf.tick,
                                 wantGravNeg ? 1 : 0, wantUD ? 1 : 0,
-                                mainYBefore, mainYAfter);
+                                mainYBefore, mainYAfter, wantScaleY,
+                                changedGrav ? 1 : 0, changedUD ? 1 : 0);
                         }
                     }
                 }

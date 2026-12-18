@@ -1099,14 +1099,17 @@ void Gui::draw() {
         if (macroName[0] == '\0') {
             Notification::create("Macro name is empty",
                                  NotificationIcon::Error)->show();
-        } else if (loadMacroIntoMemory(macroName)) {
-            selectMacroInList(macroName);
-            Notification::create(
-                fmt::format("Macro loaded: {}", macroName),
-                NotificationIcon::Success)->show();
         } else {
-            Notification::create("Failed to load macro",
-                                 NotificationIcon::Error)->show();
+            const auto loadRes = loadMacroIntoMemory(macroName);
+            if (loadRes == skkbot2::gui::MacroLoadResult::Loaded) {
+                selectMacroInList(macroName);
+                Notification::create(
+                    fmt::format("Macro loaded: {}", macroName),
+                    NotificationIcon::Success)->show();
+            } else if (loadRes == skkbot2::gui::MacroLoadResult::Failed) {
+                Notification::create("Failed to load macro",
+                                     NotificationIcon::Error)->show();
+            }
         }
     }
     ImGui::EndDisabled();
@@ -1614,12 +1617,13 @@ void Gui::drawMacroListWindow() {
                 const std::string entry = macros[selectedMacro];
                 const std::string nm = ReplayEngine::macroEntryStem(entry);
                 const std::string ex = ReplayEngine::macroEntryExt(entry);
-                if (loadMacroIntoMemory(nm, ex)) {
+                const auto loadRes = loadMacroIntoMemory(nm, ex);
+                if (loadRes == skkbot2::gui::MacroLoadResult::Loaded) {
                     selectMacroInList(nm);
                     Notification::create(
                         fmt::format("Macro loaded: {}", nm),
                         NotificationIcon::Success)->show();
-                } else {
+                } else if (loadRes == skkbot2::gui::MacroLoadResult::Failed) {
                     Notification::create(
                         fmt::format("Failed to load macro: {}", nm),
                         NotificationIcon::Error)->show();

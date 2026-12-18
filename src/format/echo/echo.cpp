@@ -430,8 +430,10 @@ bool skk::echo::parse(std::span<const uint8_t> data, Replay& out,
 
     if (out.version < kMinVersion || out.version > kMaxVersion) {
         return fail("echo: unsupported version " + std::to_string(out.version) +
-                    ", this reader handles 3 and 4");
+                    ", this reader handles 3..6");
     }
+
+    out.physics21 = (out.flags & kFlagPhysics21) != 0;
 
     RangeDec st(data.subspan(kMagicSize));
 
@@ -647,6 +649,18 @@ bool skk::echo::parse(std::span<const uint8_t> data, Replay& out,
         }
     }
 
+    if (tailComplete && (out.flags & kFlagWholeFps)) {
+        uint64_t legacySteps = 0;
+        if (readGamma(st, legacySteps) && !st.failed() && legacySteps > 0 && legacySteps <= 1000001ull) {
+            out.legacySteps = static_cast<uint32_t>(legacySteps);
+            out.hasLegacySteps = true;
+        } else {
+            tailComplete = false;
+            if (!tailReason) tailReason = "the legacy-steps field did not decode cleanly";
+        }
+    }
+
+
     std::vector<std::string> notes;
     if (out.flags & kFlagUnrounded) notes.push_back("recorded with velocity unrounding");
     if (out.flags & kFlagSilicateVariance) notes.push_back("expects Silicate variance numbering");
@@ -692,7 +706,7 @@ bool skk::echo::toSkcMacro(const Replay& replay, skc::Macro& out,
 
     out = skc::Macro{};
     out.header.tps = replay.tps;
-    if (replay.version > 0 && replay.version < 3) {
+    if (replay.physics21 || (replay.version > 0 && replay.version < 3)) {
         out.physics21 = true;
         out.header.physics21 = true;
     }

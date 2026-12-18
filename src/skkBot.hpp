@@ -398,6 +398,8 @@ public:
     int playDriftLastSampleTick = -100000;
     float renderDriftMax = 0.0f;
     int renderDriftMaxTick = -1;
+    float renderDriftMaxRot = 0.0f;
+    int renderDriftMaxRotTick = -1;
     int renderDriftLastLogTick = -100000;
     int seamGlideUntilTick = -1;
     static constexpr float kSeamGlideStepPx = 26.0f;
@@ -612,7 +614,7 @@ public:
 
             if (extension != ".skk" && extension != ".skc" &&
                 extension != ".gdr2" && extension != ".slc" && extension != ".nhm" && extension != ".xe" &&
-                extension != ".re4" && extension != ".ttrl" &&
+                extension != ".ttrl" &&
         extension != ".echo" &&
         extension != ".ast" &&
                 !skk::gbr::looksLikeGbrByExtension(extension)) {
@@ -1322,6 +1324,8 @@ public:
         playDriftLastLogTick = -100000;
         renderDriftMax = 0.0f;
         renderDriftMaxTick = -1;
+        renderDriftMaxRot = 0.0f;
+        renderDriftMaxRotTick = -1;
         renderDriftLastLogTick = -100000;
         playDriftLastSampleTick = -100000;
         seamGlideUntilTick = -1;

@@ -28,7 +28,6 @@ set(SKKBOT2_SOURCES
     src/format/GBR/gbr.cpp
     src/format/nhm/nhm.cpp
     src/format/xe/xe.cpp
-    src/format/re4/re4.cpp
     src/format/ttrl/ttrl.cpp
     src/format/echo/echo.cpp
     src/format/ast/ast.cpp

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+#include <chrono>
 
 namespace skk::ast {
 
@@ -246,9 +247,6 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
     const uint16_t slotMask = static_cast<uint16_t>(data[pos] |
                                                   (static_cast<uint16_t>(data[pos + 1]) << 8));
 
-    wasm::Output decoded;
-    if (!wasm::convert(data, decoded, outReason)) return false;
-
     {
         std::vector<uint8_t> slcBytes;
         std::string slcReason;
@@ -258,7 +256,8 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
             if (slc::parse(slcBytes, replay, slcReason) &&
                 slc::toSkcMacro(replay, macro, slcReason)) {
                 out.actions = std::move(macro.actions);
-                out.meta.tps = decoded.tps;
+                out.meta.tps = macro.header.tps > 0.0 ? static_cast<double>(macro.header.tps)
+                                                      : out.meta.tps;
                 if (macro.rngSeed != 0) {
                     out.meta.seed = macro.rngSeed;
                     out.meta.hasSeed = true;
@@ -275,6 +274,9 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
             "second player's button is a guess and holds are reconstructed",
             slcReason);
     }
+
+    wasm::Output decoded;
+    if (!wasm::convert(data, decoded, outReason)) return false;
 
     const uint8_t p2Button = kFallbackPlayer2Button;
 
@@ -335,6 +337,7 @@ bool parse(std::span<const uint8_t> data, Replay& out, std::string& outReason) {
 
 bool importFile(const std::filesystem::path& path, skc::Macro& out,
                 Replay* outInfo, std::string& outReason) {
+    const auto t0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> bytes;
     if (!readFile(path, bytes, outReason)) return false;
 
@@ -353,6 +356,9 @@ bool importFile(const std::filesystem::path& path, skc::Macro& out,
     out.sortActions();
 
     if (outInfo) *outInfo = std::move(replay);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    skkbot2::log::info("[AST] imported {} actions in {} ms", out.actions.size(), ms);
     return true;
 }
 

@@ -2217,7 +2217,7 @@ float drawWaveTrailSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const float y = top;
 
     const float rowsT = anim01(ImGui::GetID("##wt_rows"), wtOn ? 1.0f : 0.0f, 11.0f);
-    const float subRowsH = (rowH + gap) * 4.0f;
+    const float subRowsH = (rowH + gap) * 3.0f;
     const float wtSubSeen = rowsT * subRowsH;
     const float totalH = rowH + (rowH + gap) * 7.0f + wtSubSeen;
     const float seen = openT * totalH;
@@ -2360,20 +2360,9 @@ float drawWaveTrailSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     if (wtSubSeen > 0.5f) {
         draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, ySub - 4.0f * k),
                            ImVec2(gridTL.x + width + 12.0f * k, ySub + wtSubSeen + 4.0f * k), true);
-        const float yDrag = ySub;
-        const float yDraw = ySub + (rowH + gap);
-        const float yOp = ySub + (rowH + gap) * 2.0f;
-        const float yOut = ySub + (rowH + gap) * 3.0f;
-        {
-            const float ry = yDrag;
-            const bool subOn = wtOn && engine->waveTrailDragFix;
-            caption(ry, "Drag Fix", subOn);
-            const ImVec2 tog(gridTL.x + width - toggleW, ry + (rowH - toggleH) * 0.5f);
-            if (toggleAt("##wt_drag", tog, engine->waveTrailDragFix, wtOn && rowLAt(ry, rowH))) {
-                engine->waveTrailDragFix = !engine->waveTrailDragFix;
-                Mod::get()->setSavedValue("gui_wavetrail_drag", engine->waveTrailDragFix);
-            }
-        }
+        const float yDraw = ySub;
+        const float yOp = ySub + (rowH + gap);
+        const float yOut = ySub + (rowH + gap) * 2.0f;
         {
             const float ry = yDraw;
             const bool subOn = wtOn && engine->waveTrailDrawFix;

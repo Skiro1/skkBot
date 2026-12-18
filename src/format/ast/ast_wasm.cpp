@@ -14,6 +14,8 @@ extern "C" const unsigned int skk_ast_wasm_len;
 namespace skk::ast::wasm {
 namespace {
 
+std::mutex s_wasmMutex;
+
 enum Tag : uint8_t {
     TagUndefined = 0,
     TagWindow = 1,
@@ -101,8 +103,46 @@ wasm_val_t i32(int32_t v) {
     return x;
 }
 
+wasm_val_t resI32() {
+    wasm_val_t x;
+    std::memset(&x, 0, sizeof(x));
+    x.kind = WASM_I32;
+    return x;
+}
+
+wasm_val_t resF32() {
+    wasm_val_t x;
+    std::memset(&x, 0, sizeof(x));
+    x.kind = WASM_F32;
+    return x;
+}
+
+wasm_val_t resF64() {
+    wasm_val_t x;
+    std::memset(&x, 0, sizeof(x));
+    x.kind = WASM_F64;
+    return x;
+}
+
 wasm_function_inst_t lookup(const char* name) {
     return wasm_runtime_lookup_function(g_instance, name);
+}
+
+bool callA(const char* name, uint32_t numResults, wasm_val_t* results,
+           uint32_t numArgs, wasm_val_t* args, std::string& outReason,
+           const char* failMsg) {
+    auto* fn = lookup(name);
+    if (!fn) {
+        outReason = std::string("wasm: function not found: ") + name;
+        return false;
+    }
+    if (!wasm_runtime_call_wasm_a(g_env, fn, numResults, results, numArgs, args)) {
+        const char* ex = wasm_runtime_get_exception(g_instance);
+        if (ex && *ex) outReason = std::string(failMsg) + " (" + ex + ")";
+        else outReason = failMsg;
+        return false;
+    }
+    return true;
 }
 
 bool startRuntime(std::string& reason) {
@@ -163,37 +203,47 @@ bool ensureRuntime(std::string& reason) {
 }
 
 bool convert(std::span<const uint8_t> data, Output& out, std::string& outReason) {
+    std::lock_guard<std::mutex> lock(s_wasmMutex);
     std::string reason;
     if (!ensureRuntime(reason)) {
-        outReason = reason.empty() ? "wasm-рантайм не инициализирован" : reason;
+        outReason = reason.empty() ? "wasm runtime not initialized" : reason;
         return false;
     }
 
     const auto n = static_cast<int32_t>(data.size());
 
-    wasm_val_t newStack;
+    wasm_val_t newStack = resI32();
     wasm_val_t reserveSlot = i32(-16);
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_add_to_stack_pointer"), 1,
-                                  &newStack, 1, &reserveSlot)) {
-        outReason = "не удалось выделить слот результата в wasm";
+    if (!callA("__wbindgen_add_to_stack_pointer", 1, &newStack, 1, &reserveSlot, outReason,
+               "wasm: failed to reserve result slot")) {
         return false;
     }
     const auto retptr = static_cast<uint32_t>(newStack.of.i32);
 
+    auto restoreStack = [&]() {
+        wasm_val_t giveBackResult = resI32();
+        wasm_val_t giveBack = i32(16);
+        std::string tmp;
+        callA("__wbindgen_add_to_stack_pointer", 1, &giveBackResult, 1, &giveBack, tmp,
+              "wasm: failed to restore stack pointer");
+    };
+
     wasm_val_t mallocArgs[2] = {i32(n), i32(1)};
-    wasm_val_t dataPtr;
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_malloc"), 1, &dataPtr, 2,
-                                  mallocArgs)) {
-        outReason = "wasm не смог выделить память под файл";
+    wasm_val_t dataPtr = resI32();
+    if (!callA("__wbindgen_malloc", 1, &dataPtr, 2, mallocArgs, outReason,
+               "wasm: malloc for input failed")) {
+        restoreStack();
         return false;
     }
 
     auto* mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable"; restoreStack(); return false; }
     std::memcpy(mem + dataPtr.of.i32, data.data(), data.size());
 
-    wasm_val_t converter;
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_new"), 1, &converter, 0, nullptr)) {
-        outReason = "не удалось создать конвертер";
+    wasm_val_t converter = resI32();
+    if (!callA("converter_new", 1, &converter, 0, nullptr, outReason,
+               "wasm: converter_new failed")) {
+        restoreStack();
         return false;
     }
 
@@ -201,28 +251,30 @@ bool convert(std::span<const uint8_t> data, Output& out, std::string& outReason)
         i32(static_cast<int32_t>(retptr)), i32(converter.of.i32), i32(dataPtr.of.i32),
         i32(n), i32(kFormatAstV9),
     };
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_load"), 0, nullptr, 5, loadArgs)) {
-        outReason = "конвертер упал на разборе файла";
+    if (!callA("converter_load", 0, nullptr, 5, loadArgs, outReason,
+               "wasm: converter_load failed")) {
+        restoreStack();
         return false;
     }
 
     mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable after load"; restoreStack(); return false; }
     const auto* slot = reinterpret_cast<const uint32_t*>(mem + retptr);
     const bool failed = slot[1] != 0;
 
-    wasm_val_t count;
-    const bool counted =
-        wasm_runtime_call_wasm_a(g_env, lookup("converter_length"), 1, &count, 1, &converter);
+    wasm_val_t count = resI32();
+    std::string countErr;
+    const bool counted = callA("converter_length", 1, &count, 1, &converter, countErr,
+                               "wasm: converter_length failed");
 
-    wasm_val_t tps;
-    std::memset(&tps, 0, sizeof(tps));
-    tps.kind = WASM_I64;
+    wasm_val_t tps = resF32();
+    std::string tpsErr;
     wasm_runtime_call_wasm_a(g_env, lookup("converter_get_fps"), 1, &tps, 1, &converter);
 
     if (!failed && counted) {
         if (count.of.i32 < 0 || count.of.i32 > 10'000'000) {
-            outReason = "некорректное число действий из конвертера: " +
-                        std::to_string(count.of.i32);
+            outReason = "wasm: invalid click count: " + std::to_string(count.of.i32);
+            restoreStack();
             return false;
         }
         out.tps = static_cast<double>(tps.of.f32);
@@ -230,32 +282,33 @@ bool convert(std::span<const uint8_t> data, Output& out, std::string& outReason)
         out.clicks.reserve(static_cast<size_t>(count.of.i32));
         for (int32_t i = 0; i < count.of.i32; ++i) {
             wasm_val_t clickArgs[2] = {i32(converter.of.i32), i32(i)};
-            wasm_val_t click;
-            if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_click_at"), 1, &click, 2,
-                                          clickArgs)) {
-                outReason = "не удалось прочитать действие из конвертера";
+            wasm_val_t click = resI32();
+            if (!callA("converter_click_at", 1, &click, 2, clickArgs, outReason,
+                       "wasm: converter_click_at failed")) {
+                restoreStack();
                 return false;
             }
-            wasm_val_t frame, p1, p2;
-            wasm_runtime_call_wasm_a(g_env, lookup("__wbg_get_click_frame"), 1, &frame, 1, &click);
-            wasm_runtime_call_wasm_a(g_env, lookup("__wbg_get_click_p1"), 1, &p1, 1, &click);
-            wasm_runtime_call_wasm_a(g_env, lookup("__wbg_get_click_p2"), 1, &p2, 1, &click);
+            wasm_val_t frame = resI32();
+            wasm_val_t p1 = resI32();
+            wasm_val_t p2 = resI32();
+            std::string tmp;
+            callA("__wbg_get_click_frame", 1, &frame, 1, &click, tmp, "wasm: get_click_frame failed");
+            callA("__wbg_get_click_p1", 1, &p1, 1, &click, tmp, "wasm: get_click_p1 failed");
+            callA("__wbg_get_click_p2", 1, &p2, 1, &click, tmp, "wasm: get_click_p2 failed");
             out.clicks.push_back(Click{static_cast<uint32_t>(frame.of.i32),
                                        static_cast<Kind>(p1.of.i32),
                                        static_cast<Kind>(p2.of.i32)});
         }
     }
 
-    wasm_val_t giveBack = i32(16);
-    wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_add_to_stack_pointer"), 1, &newStack, 1,
-                             &giveBack);
+    restoreStack();
 
     if (failed) {
-        outReason = "конвертер не смог разобрать файл";
+        outReason = "wasm: converter rejected the file";
         return false;
     }
     if (!counted) {
-        outReason = "конвертер не отдал число действий";
+        outReason = countErr.empty() ? "wasm: converter_length failed" : countErr;
         return false;
     }
     return true;
@@ -263,37 +316,46 @@ bool convert(std::span<const uint8_t> data, Output& out, std::string& outReason)
 
 bool saveAs(std::span<const uint8_t> data, uint32_t formatId,
             std::vector<uint8_t>& out, std::string& outReason) {
+    std::lock_guard<std::mutex> lock(s_wasmMutex);
     out.clear();
     std::string reason;
     if (!ensureRuntime(reason)) {
-        outReason = reason.empty() ? "wasm-рантайм не инициализирован" : reason;
+        outReason = reason.empty() ? "wasm runtime not initialized" : reason;
         return false;
     }
 
     const auto n = static_cast<int32_t>(data.size());
 
-    wasm_val_t newStack;
+    wasm_val_t newStack = resI32();
     wasm_val_t reserveSlot = i32(-16);
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_add_to_stack_pointer"), 1,
-                                  &newStack, 1, &reserveSlot)) {
-        outReason = "не удалось выделить слот под загрузку";
+    if (!callA("__wbindgen_add_to_stack_pointer", 1, &newStack, 1, &reserveSlot, outReason,
+               "wasm: failed to reserve result slot")) {
         return false;
     }
     const auto loadSlot = static_cast<uint32_t>(newStack.of.i32);
+    auto restore16 = [&]() {
+        wasm_val_t giveBackResult = resI32();
+        wasm_val_t giveBack = i32(16);
+        std::string tmp;
+        callA("__wbindgen_add_to_stack_pointer", 1, &giveBackResult, 1, &giveBack, tmp,
+              "wasm: failed to restore stack pointer");
+    };
 
     wasm_val_t mallocArgs[2] = {i32(n), i32(1)};
-    wasm_val_t dataPtr;
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_malloc"), 1, &dataPtr, 2,
-                                  mallocArgs)) {
-        outReason = "wasm не смог выделить память под файл";
+    wasm_val_t dataPtr = resI32();
+    if (!callA("__wbindgen_malloc", 1, &dataPtr, 2, mallocArgs, outReason,
+               "wasm: malloc for input failed")) {
+        restore16();
         return false;
     }
     auto* mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable"; restore16(); return false; }
     std::memcpy(mem + dataPtr.of.i32, data.data(), data.size());
 
-    wasm_val_t converter;
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_new"), 1, &converter, 0, nullptr)) {
-        outReason = "не удалось создать конвертер";
+    wasm_val_t converter = resI32();
+    if (!callA("converter_new", 1, &converter, 0, nullptr, outReason,
+               "wasm: converter_new failed")) {
+        restore16();
         return false;
     }
 
@@ -301,19 +363,23 @@ bool saveAs(std::span<const uint8_t> data, uint32_t formatId,
         i32(static_cast<int32_t>(loadSlot)), i32(converter.of.i32), i32(dataPtr.of.i32),
         i32(n), i32(kFormatAstV9),
     };
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_load"), 0, nullptr, 5, loadArgs)) {
-        outReason = "конвертер упал на разборе файла";
+    if (!callA("converter_load", 0, nullptr, 5, loadArgs, outReason,
+               "wasm: converter_load failed")) {
+        restore16();
         return false;
     }
     mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable after load"; restore16(); return false; }
     if (reinterpret_cast<const uint32_t*>(mem + loadSlot)[1] != 0) {
-        outReason = "конвертер отверг файл";
+        outReason = "wasm: converter rejected the file";
+        restore16();
         return false;
     }
 
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("__wbindgen_add_to_stack_pointer"), 1,
-                                  &newStack, 1, &reserveSlot)) {
-        outReason = "не удалось выделить слот под результат";
+    newStack = resI32();
+    if (!callA("__wbindgen_add_to_stack_pointer", 1, &newStack, 1, &reserveSlot, outReason,
+               "wasm: failed to reserve save result slot")) {
+        restore16();
         return false;
     }
     const auto saveSlot = static_cast<uint32_t>(newStack.of.i32);
@@ -321,23 +387,30 @@ bool saveAs(std::span<const uint8_t> data, uint32_t formatId,
     wasm_val_t saveArgs[3] = {
         i32(static_cast<int32_t>(saveSlot)), i32(converter.of.i32), i32(static_cast<int32_t>(formatId)),
     };
-    if (!wasm_runtime_call_wasm_a(g_env, lookup("converter_save"), 0, nullptr, 3, saveArgs)) {
-        outReason = "converter_save не вызвался";
+    if (!callA("converter_save", 0, nullptr, 3, saveArgs, outReason,
+               "wasm: converter_save failed")) {
+        restore16();
+        restore16();
         return false;
     }
 
     mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable after save"; restore16(); restore16(); return false; }
     uint32_t ptr = 0, len = 0;
     std::memcpy(&ptr, mem + saveSlot, 4);
     std::memcpy(&len, mem + saveSlot + 4, 4);
     if (ptr == 0 || len == 0 || len > 64u * 1024u * 1024u) {
-        outReason = "пустой или неправдоподобный результат";
+        outReason = "wasm: converter_save returned empty/invalid result";
+        restore16(); restore16();
         return false;
     }
     out.resize(len);
     mem = static_cast<uint8_t*>(wasm_runtime_addr_app_to_native(g_instance, 0));
+    if (!mem) { outReason = "wasm: memory export unavailable before copy"; restore16(); restore16(); return false; }
     std::memcpy(out.data(), mem + ptr, len);
+
+    restore16();
+    restore16();
     return true;
 }
-
 }
