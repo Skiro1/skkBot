@@ -481,7 +481,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             if (m_player2) m_player2->m_totalTime = 0.0;
             forceLayerSeeds();
             const uint64_t attemptSeed = skk::currentAttemptSeed();
-            skk::advRandomReseed(attemptSeed);
+            skk::advRandomReseedAt(static_cast<uint32_t>(attemptSeed), 0);
             skkbot2::log::info(
                 "[SKC] layer seeds forced: m_randomSeed/m_replayRandSeed = "
                 "{:#x} after vanilla reset (skc_rng)",
@@ -547,7 +547,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
             if (m_player1) m_player1->m_totalTime = 0.0;
             if (m_player2) m_player2->m_totalTime = 0.0;
             forceLayerSeeds();
-            skk::advRandomReseed(skk::currentAttemptSeed());
+            skk::advRandomReseedAt(static_cast<uint32_t>(skk::currentAttemptSeed()), 0);
         }
         bot.reapplySessionAccuracy();
         bot.resumeCaptureAfterReset();
@@ -738,9 +738,7 @@ class $modify(SkcPlayLayer, PlayLayer) {
         };
         if (m_isPlatformer) logLoad("BEFORE base");
 
-        PracticeFix::get().setSuppressTriggers(true);
         PlayLayer::loadFromCheckpoint(checkpoint);
-        PracticeFix::get().setSuppressTriggers(false);
         skkbot2::seam_probe::log("skc-after-vanilla-load", m_player1, 0.f,
             probeFrame ? static_cast<int>(*probeFrame) : -1);
         if (m_isPlatformer) logLoad("AFTER base");

@@ -617,8 +617,9 @@ CheckpointStateBundle CheckpointStateManager::capture(
 
     auto storeFullP1 = [&](auto& fp, PlayerObject* p) {
         if (!p) return;
-        fp.p_x = p->m_position.x;
-        fp.p_y = p->m_position.y;
+        const auto pos = p->getPosition();
+        fp.p_x = pos.x;
+        fp.p_y = pos.y;
         fp.p_rotation = p->getRotation();
         fp.yVelocity = p->m_yVelocity;
         fp.fallSpeed = p->m_fallSpeed;
@@ -816,6 +817,11 @@ void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointState
         playLayer->m_gameState.m_timeWarp = checkpoint.timeWarp;
         playLayer->m_gameState.m_queuedTimeWarp = checkpoint.queuedTimeWarp;
         playLayer->m_gameState.m_timeWarpRelated = checkpoint.timeWarpRelated;
+        if (playLayer->m_gameState.m_timeWarpRelated > 0.f) {
+            if (auto* scheduler = cocos2d::CCDirector::sharedDirector()->getScheduler()) {
+                scheduler->setTimeScale(playLayer->m_gameState.m_timeWarpRelated);
+            }
+        }
         playLayer->m_gameState.m_timeModRelated = checkpoint.timeModRelated;
         playLayer->m_gameState.m_timeModRelated2 = checkpoint.timeModRelated2;
         playLayer->m_gameState.m_gravityRelated = checkpoint.gravityRelated;
@@ -850,17 +856,23 @@ void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointState
     }
     InputStateRestorer::restoreInputState(playLayer, checkpoint);
 
-    for (float& value : playLayer->m_varianceValues) {
-        value = 0.0f;
-    }
-    for (auto const& entry : checkpoint.variance) {
-        if (entry.first < playLayer->m_varianceValues.size()) {
-            playLayer->m_varianceValues[entry.first] = entry.second;
+    if (!checkpoint.variance.empty()) {
+        for (float& value : playLayer->m_varianceValues) {
+            value = 0.0f;
+        }
+        for (auto const& entry : checkpoint.variance) {
+            if (entry.first < playLayer->m_varianceValues.size()) {
+                playLayer->m_varianceValues[entry.first] = entry.second;
+            }
+        }
+    } else {
+        uint64_t varianceState = skk::currentAttemptSeed();
+        for (float& v : playLayer->m_varianceValues) {
+            v = static_cast<float>(static_cast<double>(varianceState & 0xFFFFULL) / 32768.0 - 1.0);
+            varianceState = 214013ULL * varianceState + 2531011ULL;
         }
     }
 
-    playLayer->m_calcNonEffectObjects = checkpoint.calcNonEffectObjects;
-    playLayer->m_calcNonEffectObjectsSize = checkpoint.calcNonEffectObjectsSize;
 
     auto* autoclicker = Autoclicker::get();
     if (checkpoint.timedAutoclickerActive) {

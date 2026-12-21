@@ -215,20 +215,29 @@ void silentChangeSize(CCSize size) {
     glViewport(0, 0, size.width, size.height);
 }
 
-void resizeShaderLayer(CCSize size) {
+void resizeShaderLayer(CCSize size, float scale = 1.0f) {
     auto* gjbgl = GJBaseGameLayer::get();
     if (!gjbgl || !gjbgl->m_shaderLayer) {
         return;
     }
     ShaderLayer* sh = gjbgl->m_shaderLayer;
-    if (sh->m_renderTexture && sh->m_screenSize.equals(size) &&
-        sh->m_targetTextureSize.equals(size)) {
+    scale = std::clamp(scale, 0.25f, 1.0f);
+    const CCSize scaledSize(
+        std::max(2.0f, std::round(size.width * scale * 0.5f) * 2.0f),
+        std::max(2.0f, std::round(size.height * scale * 0.5f) * 2.0f));
+    const float invScaleX = size.width / scaledSize.width;
+    const float invScaleY = size.height / scaledSize.height;
+    const bool scaleMatches = !sh->m_sprite ||
+        (std::fabs(sh->m_sprite->getScaleX() - invScaleX) < 0.001f &&
+         std::fabs(sh->m_sprite->getScaleY() - invScaleY) < 0.001f);
+    if (sh->m_renderTexture && sh->m_screenSize.equals(scaledSize) &&
+        sh->m_targetTextureSize.equals(scaledSize) && scaleMatches) {
         return;
     }
     auto winSize = CCDirector::get()->getWinSize();
 
-    sh->m_screenSize = size;
-    sh->m_scaleFactor = size.height / winSize.height;
+    sh->m_screenSize = scaledSize;
+    sh->m_scaleFactor = scaledSize.height / winSize.height;
     sh->m_aspectRatio = size.width / size.height;
 
     float csf = CCDirector::get()->getContentScaleFactor();
@@ -237,21 +246,23 @@ void resizeShaderLayer(CCSize size) {
         sh->m_renderTexture->release();
     }
     sh->m_renderTexture = CCRenderTexture::create(
-        size.width, size.height, kCCTexture2DPixelFormat_RGBA8888);
+        static_cast<int>(scaledSize.width),
+        static_cast<int>(scaledSize.height),
+        kCCTexture2DPixelFormat_RGBA8888);
     sh->m_renderTexture->retain();
     CCDirector::get()->setContentScaleFactor(csf);
 
     if (sh->m_sprite) {
         sh->m_sprite->setTexture(sh->m_renderTexture->getSprite()->getTexture());
         sh->m_textureContentSize = sh->m_sprite->getTexture()->getContentSize();
-        sh->m_targetTextureSize = size;
+        sh->m_targetTextureSize = scaledSize;
         sh->m_targetTextureSizeExtra = CCSize(0.0f, 0.0f);
         sh->m_sprite->setTextureRect(
-            {-1.0f, -1.0f, size.width + 2.0f, size.height + 2.0f});
+            {-1.0f, -1.0f, scaledSize.width + 2.0f, scaledSize.height + 2.0f});
         sh->m_sprite->setPosition({0.0f, 0.0f});
         sh->m_sprite->setAnchorPoint({0.0f, 0.0f});
-        sh->m_sprite->setScaleX(1.0f);
-        sh->m_sprite->setScaleY(1.0f);
+        sh->m_sprite->setScaleX(invScaleX);
+        sh->m_sprite->setScaleY(invScaleY);
     }
     sh->m_state.m_textureScaleX = 1.0f;
     sh->m_state.m_textureScaleY = 1.0f;
@@ -289,7 +300,7 @@ void Renderer::acquireView() {
                             static_cast<float>(mHeight));
     if (m_viewResized) {
         silentChangeSize(renderSize);
-        resizeShaderLayer(renderSize);
+        resizeShaderLayer(renderSize, m_shaderScale);
         return;
     }
 
@@ -313,7 +324,7 @@ void Renderer::acquireView() {
     m_viewResized = true;
 
     silentChangeSize(renderSize);
-    resizeShaderLayer(renderSize);
+    resizeShaderLayer(renderSize, m_shaderScale);
     skkbot2::log::info(
         "[RENDER] window captured {}x{} (fb {}x{}) -> output view {}x{} "
         "held for whole render",
@@ -326,7 +337,7 @@ void Renderer::restoreView() {
     }
     m_viewResized = false;
     silentChangeSize(CCSize(m_windowW, m_windowH));
-    resizeShaderLayer(CCSize(m_windowW, m_windowH));
+    resizeShaderLayer(CCSize(m_windowW, m_windowH), 1.0f);
 }
 
 void Renderer::useWindowViewForUi() {
@@ -610,7 +621,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
 
     m_usingCudaZeroCopy = false;
     m_usingCudaTextureDirect = false;
-    static constexpr int kCudaTexPoolCount = 12;
+    static constexpr int kCudaTexPoolCount = static_cast<int>(RING_SIZE) + 2;
 #ifdef GEODE_IS_WINDOWS
     if (isNvenc && m_cudaZeroCopy) {
         if (loadFfHw(m_ffDir, s_ffHw)) {
@@ -628,7 +639,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
                     if (ret >= 0) {
                         AVHWDeviceContext* devCtx = reinterpret_cast<AVHWDeviceContext*>(m_hwFramesCtx ? m_hwDeviceCtx->data : nullptr);
                         AVCUDADeviceContext* cudaDev = devCtx ? reinterpret_cast<AVCUDADeviceContext*>(devCtx->hwctx) : nullptr;
-                        if (cudaDev && CudaInterop::get().initContext(cudaDev->cuda_ctx)) {
+                        if (cudaDev && CudaInterop::get().initContext(cudaDev->cuda_ctx, cudaDev->stream)) {
                             bool regOk = false;
                             bool texDirect = false;
                             if (CudaInterop::get().hasTextureInterop() && mCapture.initCudaTextures(kCudaTexPoolCount)) {
@@ -1162,13 +1173,23 @@ void Renderer::encodeOneFrame(const uint8_t* nv12, int64_t pts, bool alreadyOwne
 
 void Renderer::encodeCudaFrame(AVFrame* hwFrame, int64_t pts, int slot) {
     if (!mPkt || !mCtx || !mFmt || !hwFrame) {
-        if (slot >= 0) mCapture.releaseSlot(slot);
+        if (slot >= 0) {
+            if (m_usingCudaTextureDirect) {
+                mCapture.releaseTexSlot(slot);
+            } else {
+                mCapture.releaseSlot(slot);
+            }
+        }
         if (hwFrame) m_ff.av_frame_unref(hwFrame);
         return;
     }
 
     if (slot >= 0) {
-        mCapture.releaseSlot(slot);
+        if (m_usingCudaTextureDirect) {
+            mCapture.releaseTexSlot(slot);
+        } else {
+            mCapture.releaseSlot(slot);
+        }
         m_qCv.notify_one();
     }
 
@@ -1350,6 +1371,7 @@ void Renderer::applySettings(const RenderSettings& s) {
     if (m_audioFadeOutSec > 10.0) m_audioFadeOutSec = 10.0;
     m_cudaZeroCopy = s.cudaZeroCopy;
     m_fastRender = s.fastRender;
+    m_shaderScale = std::clamp(s.shaderScale, 0.25f, 1.0f);
 }
 
 Renderer::RenderSettings Renderer::settings() const {
@@ -1360,6 +1382,7 @@ Renderer::RenderSettings Renderer::settings() const {
     s.bitrateMbps = mBitrateMbps;
     s.cudaZeroCopy = m_cudaZeroCopy;
     s.fastRender = m_fastRender;
+    s.shaderScale = m_shaderScale;
     s.audioEnabled = m_audioWanted;
     s.audioCodec = m_audioCodecSel;
     s.audioBitrate = m_audioBitrate;
@@ -1518,8 +1541,16 @@ void Renderer::logPerfSnapshot(GJBaseGameLayer* ) {
 
     double dStageMs[7] = {};
     for (int i = 0; i < 7; ++i) {
-        dStageMs[i] = m_stageMs[i] - m_perfLastStageMs[i];
+        dStageMs[i] = (m_stageMs[i] - m_perfLastStageMs[i]) * 1e3;
         m_perfLastStageMs[i] = m_stageMs[i];
+    }
+    double dSimMs[static_cast<size_t>(SimStage::Count)] = {};
+    uint64_t dSimCalls[static_cast<size_t>(SimStage::Count)] = {};
+    for (size_t i = 0; i < static_cast<size_t>(SimStage::Count); ++i) {
+        dSimMs[i] = (m_simStageSec[i] - m_perfLastSimSec[i]) * 1e3;
+        dSimCalls[i] = m_simStageCalls[i] - m_perfLastSimCalls[i];
+        m_perfLastSimSec[i] = m_simStageSec[i];
+        m_perfLastSimCalls[i] = m_simStageCalls[i];
     }
 
     size_t qDepth = 0;
@@ -1547,6 +1578,13 @@ void Renderer::logPerfSnapshot(GJBaseGameLayer* ) {
         dStageMs[3] / denom, dStageMs[4] / denom, dStageMs[5] / denom,
         dStageMs[6] / denom,
         std::max(0.0, (dtWall * 1000.0 / denom) - dStageMs[6] / denom - dStageMs[2] / denom));
+    skkbot2::log::info(
+        "[RENDER] simProf ms/f: seedGroup={:.3f}({}) moveActions={:.3f}({}) "
+        "updateVis={:.3f}({}) playUpdate={:.3f}({})",
+        dSimMs[0] / denom, dSimCalls[0],
+        dSimMs[1] / denom, dSimCalls[1],
+        dSimMs[2] / denom, dSimCalls[2],
+        dSimMs[3] / denom, dSimCalls[3]);
 
     m_perfLastLogS = now;
     m_perfLastCaptured = captured;
@@ -1831,6 +1869,25 @@ bool Renderer::begin(PlayLayer* layer) {
         skkbot2::log::error("[RENDER] {}", m_error);
         return false;
     }
+    if (m_usingCudaZeroCopy) {
+        CudaInterop::get().destroy();
+        mCapture.setCudaMode(false);
+        mCapture.setCudaTextureDirect(false);
+        m_usingCudaZeroCopy = false;
+        m_usingCudaTextureDirect = false;
+        skkbot2::log::info("[RENDER] Deferred CUDA Zero-Copy cleanup completed");
+    }
+#ifdef GEODE_IS_WINDOWS
+    if (m_hwFramesCtx) {
+        s_ffHw.buffer_unref(&m_hwFramesCtx);
+        m_hwFramesCtx = nullptr;
+    }
+    if (m_hwDeviceCtx) {
+        s_ffHw.buffer_unref(&m_hwDeviceCtx);
+        m_hwDeviceCtx = nullptr;
+    }
+#endif
+    m_muxFatalError.store(false, std::memory_order_release);
     if (!layer || !loadFFmpeg()) {
         return false;
     }
@@ -1935,6 +1992,11 @@ if (pl->m_musicPrepared) {
                 skkbot2::log::warn(
                     "[RENDER] audio kick: musicID unknown - startMusic skipped, "
                     "deferred restart armed");
+            } else if (pl->m_gameState.m_levelTime > 0.05) {
+                skkbot2::log::info(
+                    "[RENDER] audio kick: StartPos prepared (musicID={}, levelTime={:.3f}) "
+                    "- preserving GD 2.2 audio state",
+                    musicId, pl->m_gameState.m_levelTime);
             } else {
                 engine->startMusic(0, 0, 0, 0, false, musicId, false, false);
                 engine->pauseAllAudio();
@@ -1972,6 +2034,12 @@ if (pl->m_musicPrepared) {
                 skkbot2::log::info("[RENDER] audio kick: song not prepared and "
                                    "no live music channel - deferred restart "
                                    "armed");
+            } else if (pl->m_gameState.m_levelTime > 0.05) {
+                skkbot2::log::info(
+                    "[RENDER] audio kick: StartPos live channel id={} paused={} "
+                    "(levelTime={:.3f}) - preserving GD 2.2 audio state",
+                    musicId >= 0 ? musicId : 0, wasPaused0 ? 1 : 0,
+                    pl->m_gameState.m_levelTime);
             } else {
                 auto* engine = FMODAudioEngine::get();
                 const int useMusicId = musicId >= 0 ? musicId : 0;
@@ -2100,6 +2168,12 @@ if (pl->m_musicPrepared) {
     m_perfLastStepCount = 0;
     for (double& v : m_perfLastStageMs) {
         v = 0.0;
+    }
+    for (size_t i = 0; i < static_cast<size_t>(SimStage::Count); ++i) {
+        m_simStageSec[i] = 0.0;
+        m_simStageCalls[i] = 0;
+        m_perfLastSimSec[i] = 0.0;
+        m_perfLastSimCalls[i] = 0;
     }
     m_perfLastGrabMs = 0.0;
     m_perfLastGrabN = 0;
@@ -2247,7 +2321,7 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
                     if (ok) {
                         {
                             std::lock_guard lk(m_qMu);
-                            m_ring[m_wr] = RingEntry{nullptr, texDirect ? -1 : frame.slot, false, hwFrame};
+                            m_ring[m_wr] = RingEntry{nullptr, frame.slot, false, hwFrame};
                             m_ringPts[m_wr] = pts;
                             m_wr = (m_wr + 1) % RING_SIZE;
                         }
@@ -2256,10 +2330,22 @@ void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
                     }
                     skkbot2::log::error("[RENDER] CUDA NV12 copy failed (texDirect={} slot={})",
                                         texDirect, frame.slot);
-                    if (!texDirect && frame.slot >= 0) mCapture.releaseSlot(frame.slot);
+                    if (frame.slot >= 0) {
+                        if (texDirect) {
+                            mCapture.releaseTexSlot(frame.slot);
+                        } else {
+                            mCapture.releaseSlot(frame.slot);
+                        }
+                    }
                     m_ff.av_frame_unref(hwFrame);
                 } else {
-                    if (!texDirect && frame.slot >= 0) mCapture.releaseSlot(frame.slot);
+                    if (frame.slot >= 0) {
+                        if (texDirect) {
+                            mCapture.releaseTexSlot(frame.slot);
+                        } else {
+                            mCapture.releaseSlot(frame.slot);
+                        }
+                    }
                     skkbot2::log::warn("[RENDER] hwframe_get_buffer failed: {}", r);
                 }
                 {
@@ -2417,6 +2503,7 @@ void Renderer::muxThreadMain() {
                 int wret = m_ff.av_interleaved_write_frame(mFmt, pkt);
                 if (wret < 0) {
                     if (isAudioPkt) ++m_muxAudioErrs;
+                    m_muxFatalError.store(true, std::memory_order_release);
                     skkbot2::log::error("[RENDER] mux write_frame(stream={}): {}",
                                         pkt->stream_index, ffErrString(&m_ff, wret));
                 } else if (isAudioPkt) {
@@ -2509,6 +2596,12 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                              std::function<void(float)> stepOne) {
     if (!mRecording.load()) {
         ++mBatchStopOther;
+        return false;
+    }
+    if (m_muxFatalError.load(std::memory_order_acquire)) {
+        m_error = "muxer write error (disk full or I/O error)";
+        skkbot2::log::error("[RENDER] aborting render: {}", m_error);
+        stop();
         return false;
     }
     StageTimer driveTimer(&m_stageMs[static_cast<int>(Stage::Drive)]);
@@ -2692,11 +2785,14 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
         AudioCapture::get().discardPending();
         m_audioAnchor = pl->m_gameState.m_levelTime;
         const bool pendingRestart = musicRestartPending();
+        const bool isStartPos = m_audioAnchor > 0.05;
         double trackPos = pendingRestart ? 0.0 : musicPositionSeconds();
         const double songOffset = pl->m_levelSettings ? pl->m_levelSettings->m_songOffset : 0.0;
         const double expectedTrack = std::max(0.0, m_audioAnchor + songOffset);
-        if ((m_audioKickResolved && !pendingRestart) ||
-            (trackPos >= 0.0 && !pendingRestart && std::abs(trackPos - expectedTrack) > 0.02)) {
+        const bool allowSeek = !isStartPos || m_audioKickResolved || trackPos < 0.0;
+        if (allowSeek &&
+            ((m_audioKickResolved && !pendingRestart) ||
+             (trackPos >= 0.0 && !pendingRestart && std::abs(trackPos - expectedTrack) > 0.02))) {
             if (auto* engine = FMODAudioEngine::get()) {
                 const int musicId = getLastMusicId();
                 if (musicId >= 0) {
@@ -2733,8 +2829,10 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
                 }
             }
         }
+        const bool allowPreroll = !isStartPos || pendingRestart || m_audioKickResolved;
         AudioCapture::get().anchorAt(m_audioAnchor,
-                                     trackPos < 0.0 ? 0.0 : trackPos);
+                                     trackPos < 0.0 ? 0.0 : trackPos,
+                                     allowPreroll);
         AudioCapture::get().seedLastLevelTime(m_audioAnchor);
         if (m_audioEnabled && musicRestartPending()) {
             m_audioKickResolved = true;
@@ -3014,16 +3112,23 @@ void Renderer::stop() {
         m_audioQClosed = true;
     }
     m_audioQCv.notify_all();
+    bool encJoined = true;
     if (m_encThread.joinable()) {
         std::unique_lock lk(m_qMu);
         const bool done = m_qCv.wait_for(
             lk, std::chrono::seconds(kStopTailWaitSeconds),
             [this] { return !m_encRunning.load(); });
+        encJoined = done;
         if (done) {
             m_encThread.join();
             skkbot2::log::info("[RENDER] encoder thread joined");
         } else {
             m_encThread.detach();
+            {
+                std::lock_guard mlk(m_muxMu);
+                m_muxClosed = true;
+            }
+            m_muxCv.notify_all();
             skkbot2::log::warn(
                 "[RENDER] encoder thread too slow to finish in {}s - detached; "
                 "file keeps writing in the background, new renders are refused "
@@ -3032,24 +3137,29 @@ void Renderer::stop() {
         }
     }
 
-    if (m_usingCudaZeroCopy) {
-        CudaInterop::get().destroy();
-        mCapture.setCudaMode(false);
-        mCapture.setCudaTextureDirect(false);
-        m_usingCudaZeroCopy = false;
-        m_usingCudaTextureDirect = false;
-        skkbot2::log::info("[RENDER] CUDA Zero-Copy resources destroyed");
-    }
+    if (encJoined) {
+        if (m_usingCudaZeroCopy) {
+            CudaInterop::get().destroy();
+            mCapture.setCudaMode(false);
+            mCapture.setCudaTextureDirect(false);
+            m_usingCudaZeroCopy = false;
+            m_usingCudaTextureDirect = false;
+            skkbot2::log::info("[RENDER] CUDA Zero-Copy resources destroyed");
+        }
 #ifdef GEODE_IS_WINDOWS
-    if (m_hwFramesCtx) {
-        s_ffHw.buffer_unref(&m_hwFramesCtx);
-        m_hwFramesCtx = nullptr;
-    }
-    if (m_hwDeviceCtx) {
-        s_ffHw.buffer_unref(&m_hwDeviceCtx);
-        m_hwDeviceCtx = nullptr;
-    }
+        if (m_hwFramesCtx) {
+            s_ffHw.buffer_unref(&m_hwFramesCtx);
+            m_hwFramesCtx = nullptr;
+        }
+        if (m_hwDeviceCtx) {
+            s_ffHw.buffer_unref(&m_hwDeviceCtx);
+            m_hwDeviceCtx = nullptr;
+        }
 #endif
+    } else if (m_usingCudaZeroCopy) {
+        skkbot2::log::warn(
+            "[RENDER] deferring CUDA Zero-Copy & hwCtx destroy until detached encoder finishes");
+    }
 
     double paused = mPausedWallSecs;
     if (mLevelPaused && mPauseStartWall > 0.0) {
@@ -3097,7 +3207,7 @@ void Renderer::stop() {
     const double frames =
         mCapturedFrames.load() > 0 ? static_cast<double>(mCapturedFrames.load()) : 1.0;
     const double frameMs = wall * 1e3 / frames;
-    auto avg = [&](Stage s) { return m_stageMs[static_cast<int>(s)] / frames; };
+    auto avg = [&](Stage s) { return m_stageMs[static_cast<int>(s)] * 1e3 / frames; };
     const double driveAvg = avg(Stage::Drive);
     const double simAvg = avg(Stage::Sim);
     const double grabAvgStage = avg(Stage::Grab);
@@ -3108,7 +3218,7 @@ void Renderer::stop() {
     skkbot2::log::info(
         "[RENDER] stages: frame={:.2f}ms body={:.3f} drive={:.3f} sim={:.3f} "
         "grab={:.3f} preview={:.3f} viewUi={:.3f} swap={:.3f} "
-        "outsideStages={:.3f} [raw us: drive={:.1f} sim={:.1f} preview={:.1f} "
+        "outsideStages={:.3f} [raw ms: drive={:.1f} sim={:.1f} preview={:.1f} "
         "viewUi={:.1f} swap={:.1f} frames={:.0f}]",
         frameMs, hookAvg, driveAvg, simAvg, grabAvgStage, prevAvg, viewUiAvg,
         swapAvg,
@@ -3118,6 +3228,13 @@ void Renderer::stop() {
         m_stageMs[static_cast<int>(Stage::Preview)] * 1e3,
         m_stageMs[static_cast<int>(Stage::ViewUi)] * 1e3,
         m_stageMs[static_cast<int>(Stage::Swap)] * 1e3, frames);
+    skkbot2::log::info(
+        "[RENDER] simProf total ms/f: seedGroup={:.3f}({}) moveActions={:.3f}({}) "
+        "updateVis={:.3f}({}) playUpdate={:.3f}({})",
+        m_simStageSec[0] * 1e3 / frames, m_simStageCalls[0],
+        m_simStageSec[1] * 1e3 / frames, m_simStageCalls[1],
+        m_simStageSec[2] * 1e3 / frames, m_simStageCalls[2],
+        m_simStageSec[3] * 1e3 / frames, m_simStageCalls[3]);
 
     skkbot2::log::info(
         "[RENDER] enc stages: per frame copy={:.3f}ms sws={:.3f}ms "

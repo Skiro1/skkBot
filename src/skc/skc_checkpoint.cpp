@@ -68,6 +68,10 @@ void bridgePlayerSeamState(PlayerObject& player,
     player.m_collidingWithSlopeId = snap.collidingWithSlopeId;
     player.m_potentialSlopeMap = snap.potentialSlopeMap;
     player.m_rotateObjectsRelated = snap.rotateObjectsRelated;
+    player.m_followRelated = snap.followRelated;
+    if (!snap.playerFollowFloats.empty()) {
+        player.m_playerFollowFloats = snap.playerFollowFloats;
+    }
 
     player.m_lastCollisionBottom = snap.lastCollisionBottom;
     player.m_lastCollisionTop = snap.lastCollisionTop;
@@ -414,6 +418,11 @@ std::optional<uint32_t> PracticeFix::apply(
     playLayer->m_gameState.m_timeWarp = state.timeWarp;
     playLayer->m_gameState.m_queuedTimeWarp = state.queuedTimeWarp;
     playLayer->m_gameState.m_timeWarpRelated = state.timeWarpRelated;
+    if (playLayer->m_gameState.m_timeWarpRelated > 0.f) {
+        if (auto* scheduler = cocos2d::CCDirector::sharedDirector()->getScheduler()) {
+            scheduler->setTimeScale(playLayer->m_gameState.m_timeWarpRelated);
+        }
+    }
     playLayer->m_gameState.m_timeModRelated = state.timeModRelated;
     playLayer->m_gameState.m_timeModRelated2 = state.timeModRelated2;
     playLayer->m_gameState.m_gravityRelated = state.gravityRelated;
@@ -431,12 +440,20 @@ std::optional<uint32_t> PracticeFix::apply(
         pl->m_attemptTime = state.attemptTime;
     }
 
-    for (float& value : playLayer->m_varianceValues) {
-        value = 0.0f;
-    }
-    for (auto const& entry : state.variance) {
-        if (entry.first < playLayer->m_varianceValues.size()) {
-            playLayer->m_varianceValues[entry.first] = entry.second;
+    if (!state.variance.empty()) {
+        for (float& value : playLayer->m_varianceValues) {
+            value = 0.0f;
+        }
+        for (auto const& entry : state.variance) {
+            if (entry.first < playLayer->m_varianceValues.size()) {
+                playLayer->m_varianceValues[entry.first] = entry.second;
+            }
+        }
+    } else {
+        uint64_t varianceState = skk::currentAttemptSeed();
+        for (float& v : playLayer->m_varianceValues) {
+            v = static_cast<float>(static_cast<double>(varianceState & 0xFFFFULL) / 32768.0 - 1.0);
+            varianceState = 214013ULL * varianceState + 2531011ULL;
         }
     }
 
@@ -464,7 +481,7 @@ std::optional<uint32_t> PracticeFix::apply(
             if (!state.advRandStates.empty()) {
                 skk::advRandomRestore(state.advRandStates);
             } else {
-                skk::advRandomReseed(skk::currentAttemptSeed());
+                skk::advRandomReseedAt(static_cast<uint32_t>(skk::currentAttemptSeed()), playLayer->m_gameState.m_currentProgress);
             }
         }
     }

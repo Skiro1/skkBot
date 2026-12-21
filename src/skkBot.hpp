@@ -215,6 +215,7 @@ public:
     bool trajectoryBothSides = false;
     int pathLength = kTrajectoryLengthDefault;
 
+
     int noclipTotalFrames = 0;
     int noclipUnsafeFrames = 0;
     int noclipDeathEvents = 0;
@@ -1975,6 +1976,11 @@ bool syncAccuracyFromGame() {
         const uint64_t seed = macroSetupSeed();
         playLayer->m_randomSeed = seed;
         playLayer->m_replayRandSeed = seed;
+        uint64_t varianceState = seed;
+        for (float& v : playLayer->m_varianceValues) {
+            v = static_cast<float>(static_cast<double>(varianceState & 0xFFFFULL) / 32768.0 - 1.0);
+            varianceState = 214013ULL * varianceState + 2531011ULL;
+        }
         GameToolbox::fast_srand(seed);
         const uint64_t teleportSeed = skk::lcgAdvance(seed);
         skk::pinTripleSeedAtReset(seed, teleportSeed);
@@ -1992,7 +1998,7 @@ bool syncAccuracyFromGame() {
     }
 
     void applyVarianceOverrides() {
-        if (!activeSk || activeSk->varianceOverrides.empty()) {
+        if (!activeSk) {
             return;
         }
         if (!activeSkMatchesCurrentLevel()) {

@@ -3927,6 +3927,8 @@ void loadRenderSettings() {
     r.monitorEnabled = mod->getSavedValue<bool>("gui_render_monitor", false);
     r.cudaZeroCopy = mod->getSavedValue<bool>("gui_render_cudazerocopy", false);
     r.fastRender = mod->getSavedValue<bool>("gui_render_fastrender", false);
+    r.shaderScale = static_cast<float>(
+        std::clamp(mod->getSavedValue<double>("gui_render_shaderscale", 1.0), 0.25, 1.0));
     st.renderEncoder = mod->getSavedValue<std::string>("gui_render_encoder", "");
 }
 
@@ -3950,6 +3952,7 @@ void saveRenderSettings() {
     mod->setSavedValue("gui_render_monitor", r.monitorEnabled);
     mod->setSavedValue("gui_render_cudazerocopy", r.cudaZeroCopy);
     mod->setSavedValue("gui_render_fastrender", r.fastRender);
+    mod->setSavedValue("gui_render_shaderscale", static_cast<double>(r.shaderScale));
     mod->setSavedValue("gui_render_encoder", st.renderEncoder);
 }
 
@@ -4024,7 +4027,7 @@ float drawVideoSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         encItems.push_back(st.renderEncoder.empty() ? "libx264" : st.renderEncoder);
     }
 
-    const float rowsH = rowH * 9.0f + rowGap * 8.0f;
+    const float rowsH = rowH * 10.0f + rowGap * 9.0f;
     const float seen = openT * rowsH;
     if (openT <= 0.001f || seen <= 0.001f) return kSectionGap * k;
     draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, top - 12.0f * k),
@@ -4033,13 +4036,13 @@ float drawVideoSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
     float y = top;
 
     {
-        static const char* const vidIds[9] = {
+        static const char* const vidIds[10] = {
             "##vid_hl_res", "##vid_hl_fps", "##vid_hl_br", "##vid_hl_codec",
             "##vid_hl_fi", "##vid_hl_fo", "##vid_hl_hm", "##vid_hl_cuda",
-            "##vid_hl_fast"
+            "##vid_hl_fast", "##vid_hl_shscale"
         };
-        float tops[9], ho[9], ac[9];
-        for (int i = 0; i < 9; ++i) {
+        float tops[10], ho[10], ac[10];
+        for (int i = 0; i < 10; ++i) {
             const float ry = top + static_cast<float>(i) * (rowH + rowGap);
             tops[i] = ry;
             const bool active = (i == 6 && gui.renderHideMenu) ||
@@ -4049,7 +4052,7 @@ float drawVideoSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
                 vidIds[i], active, gridTL.x,
                 gridTL.x + width, ry, k, ac[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, ac, 9,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, ac, 10,
                      true, true);
     }
 
@@ -4230,6 +4233,22 @@ float drawVideoSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
             applyRenderSettings();
             skkbot2::Logger::get().info("Render: Fast render -> {}",
                                         st.render.fastRender ? "on" : "off");
+        }
+        y += rowH + rowGap;
+    }
+    {
+        float v = std::clamp(st.render.shaderScale, 0.25f, 1.0f);
+        const ImVec2 tPos(gridTL.x, y + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Shader Scale",
+                         theme::rgbText(222, 228, 242), theme::rgbText(240, 245, 255));
+        const float fx = gridTL.x + width - fieldW;
+        const float fy = y + (rowH - 34.0f * k) * 0.5f;
+        if (numberField(mf, "##ren_shaderscale", ImVec2(fx, fy), fieldW, v, 0.25f, 1.0f,
+                        "x", "%.2f", rowL, 0.05f)) {
+            st.render.shaderScale = std::clamp(v, 0.25f, 1.0f);
+            saveRenderSettings();
+            applyRenderSettings();
+            skkbot2::Logger::get().info("Render: shader scale -> {:.2f}x", st.render.shaderScale);
         }
         y += rowH + rowGap;
     }
@@ -4979,7 +4998,6 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
                                      curY, viewBot, k, wtT);
 
         draw->PopClipRect();
-
         applyBodyScroll(draw, min, max, viewTop, viewBot,
                         (curY + state().bodyScroll) - viewTop, k);
         return;

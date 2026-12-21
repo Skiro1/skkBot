@@ -212,20 +212,20 @@ void AudioCapture::detach() {
     skkbot2::log::info("[RENDER] audio capture detached");
 }
 
-void AudioCapture::anchorAt(double levelTime, double trackPositionSeconds) {
+void AudioCapture::anchorAt(double levelTime, double trackPositionSeconds, bool allowPreroll) {
     if (!m_active || m_anchored) {
         return;
     }
     m_anchored = true;
     m_anchorLevelTime = levelTime;
     const double track = std::max(0.0, trackPositionSeconds);
-    m_prerollEnd = std::max(0.0, levelTime - track);
+    m_prerollEnd = allowPreroll ? std::max(0.0, levelTime - track) : 0.0;
     m_prerollTotal = m_prerollEnd;
     skkbot2::log::info(
         "[RENDER] audio anchor: video pts 0 = levelTime={:.3f}s, level song at "
-        "{:.3f}s of its track -> {:.3f}s of pre-roll will be mixed and dropped "
+        "{:.3f}s of its track (allowPreroll={}) -> {:.3f}s of pre-roll will be mixed and dropped "
         "so the first encoded block starts the track at the position the "
-        "footage starts at", levelTime, track, m_prerollEnd);
+        "footage starts at", levelTime, track, allowPreroll ? 1 : 0, m_prerollEnd);
 }
 
 void AudioCapture::discardPending() {

@@ -31,8 +31,8 @@ renderer using bundled FFmpeg — no extra downloads needed.
   range coding with LZ phrase prediction, stores the attempt seed for bit-exact
   RNG, supports playback from mid-level (Recording & Playback)
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
-  **CUDA Zero-Copy Direct Interop** (zero-overhead VRAM -> NVENC transfer), **Fast Render mode**
-  (xdNako-style present skip, uncapped FPS), improved NVENC throughput, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
+  **CUDA Zero-Copy Direct Interop** (async GPU event sync -> NVENC transfer), **Fast Render mode**
+  (xdNako-style present skip, uncapped FPS), optional **Shader Scale** (0.25x–1.00x), improved NVENC throughput, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
   the codec list shows every video encoder available in the build (NVENC, AMF, QSV, libx264,
   libx265, AV1, VP9/VP8, MPEG-4, ProRes, MJPEG, ...); resolution presets (720p–8K),
   1–240 FPS, bitrate 5–300 Mbps, fade in/out (video + audio), speedhack during render,

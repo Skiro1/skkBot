@@ -220,6 +220,26 @@ inline constexpr Site kCollisionBoundsCheckSite{
     "gd",
 };
 
+inline constexpr uintptr_t kUniqueIdCounterGlobalRva = 0x8FE470;
+inline constexpr uintptr_t kVarianceGeneratorGlobalRva = 0x90BFD8;
+
+inline constexpr Site kUniqueIdCounterSite{
+    "obj.unique_id_counter",
+    0x28AE7A,
+    "48 8B D9 8B 05 ?? ?? ?? ?? 89 81 9C 03 00 00 89 41 34 FF C0 89 05",
+    "GameObject::commonSetup: mov eax, [rip+disp] (глобал unique_id_counter, int32)",
+    "декомпилят 2.2091 (sub_14028AE70) + уникальная сигнатура в .text GeometryDash.exe 2.2091",
+    "gd",
+};
+inline constexpr Site kVarianceGeneratorSite{
+    "obj.variance_generator",
+    0x28AFF2,
+    "C6 83 00 04 00 00 01 48 69 05 ?? ?? ?? ?? FD 43 03 00 48 05 C3 9E 26 00 48 89 05",
+    "GameObject::commonSetup: imul rax, [rip+disp], 0x343FD (глобал variance_generator, uint64)",
+    "декомпилят 2.2091 (sub_14028AE70) + уникальная сигнатура в .text GeometryDash.exe 2.2091",
+    "gd",
+};
+
 inline constexpr const Site* kSites[] = {
     &kTpsExpectedTicks,
     &kStepGridStepCount,
@@ -232,6 +252,8 @@ inline constexpr const Site* kSites[] = {
     &kToggleGameVariable,
     &kRngPrimaryGlobal,
     &kRngTeleportGlobal,
+    &kUniqueIdCounterSite,
+    &kVarianceGeneratorSite,
     &kCocosStringInitWithFormat,
     &kFieldPauseFlag,
     &kFieldResumeGraceCtr,

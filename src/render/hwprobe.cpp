@@ -138,7 +138,7 @@ HwProbe probeHwFrames(const std::filesystem::path& ffmpegDir) {
         return p;
     }
     p.nvencFound = true;
-    for (int i = 0;; ++i) {
+    for (int i = 0; i < 32; ++i) {
         const AVCodecHWConfig* cfg = fns.get_hw_config(enc, i);
         if (!cfg) {
             break;
@@ -152,7 +152,6 @@ HwProbe probeHwFrames(const std::filesystem::path& ffmpegDir) {
         if (fmt == AV_PIX_FMT_D3D11) {
             p.nvencD3D11 = true;
         }
-        break;
     }
 
     if (p.cudaDriver) {
@@ -221,7 +220,7 @@ std::string hwProbeLine(const HwProbe& p) {
 namespace skkbot2 {
 namespace render {
 
-HwProbe probeHwFrames(const std::string&) {
+HwProbe probeHwFrames(const std::filesystem::path&) {
     HwProbe p;
     p.cudaErr = "renderer is not available on this platform";
     return p;

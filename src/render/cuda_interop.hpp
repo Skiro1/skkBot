@@ -19,6 +19,7 @@
 using CUdevice = int;
 using CUcontext = void*;
 using CUstream = void*;
+using CUevent = void*;
 using CUdeviceptr = unsigned long long;
 using CUgraphicsResource = void*;
 using CUarray = void*;
@@ -29,6 +30,7 @@ namespace render {
 using ::CUdevice;
 using ::CUcontext;
 using ::CUstream;
+using ::CUevent;
 using ::CUdeviceptr;
 using ::CUgraphicsResource;
 using ::CUarray;
@@ -71,7 +73,7 @@ public:
 
     bool loadSymbols();
 
-    bool initContext(CUcontext existingCtx = nullptr);
+    bool initContext(CUcontext existingCtx = nullptr, CUstream targetStream = nullptr);
 
     bool registerGlBuffer(int slot, unsigned int glBufferId);
 
@@ -112,6 +114,9 @@ private:
     HMODULE m_nvcuda = nullptr;
     CUcontext m_ctx = nullptr;
     CUstream m_stream = nullptr;
+    CUstream m_targetStream = nullptr;
+    CUevent m_copyDoneEvent = nullptr;
+    bool m_useEventSync = false;
 
     std::vector<CUgraphicsResource> m_resources;
     std::vector<CUgraphicsResource> m_texResources;

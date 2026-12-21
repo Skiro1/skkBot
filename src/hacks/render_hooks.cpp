@@ -120,23 +120,12 @@ void unpauseRenderAudio(const char* where, bool logDiag) {
     audio->resumeAllMusic();
     audio->m_allAudioPaused = false;
     audio->m_globalChannelPaused = false;
-    int unpausedChans = 0;
-    for (auto& [id, chan] : audio->m_channelIDToChannel) {
-        if (!chan) continue;
-        bool playing = false;
-        bool paused = false;
-        if (chan->isPlaying(&playing) == FMOD_OK && playing &&
-            chan->getPaused(&paused) == FMOD_OK && paused) {
-            (void)chan->setPaused(false);
-            ++unpausedChans;
-        }
-    }
-    if (logDiag && (hadAllPaused || hadGlobPaused || bgPaused || globPaused || unpausedChans > 0)) {
+    if (logDiag && (hadAllPaused || hadGlobPaused || bgPaused || globPaused)) {
         skkbot2::log::info(
             "[RENDER] audio unpause({}): allPaused={}->0 globFlag={} "
-            "bgGrp=(paused={} vol={:.2f}) globGrp=(paused={} vol={:.2f}) chansUnpaused={}",
+            "bgGrp=(paused={} vol={:.2f}) globGrp=(paused={} vol={:.2f})",
             where ? where : "?", hadAllPaused ? 1 : 0, hadGlobPaused ? 1 : 0,
-            bgPaused ? 1 : 0, bgVol, globPaused ? 1 : 0, globVol, unpausedChans);
+            bgPaused ? 1 : 0, bgVol, globPaused ? 1 : 0, globVol);
     }
 }
 
@@ -487,7 +476,9 @@ class $modify(FMODAudioEngine) {
     $override
     void loadAndPlayMusic(std::string path, unsigned int time, int musicID) {
         traceMusicStart("loadAndPlayMusic", static_cast<unsigned int>(musicID), time);
-        skkbot2::render::setLastMusicId(musicID);
+        if (musicID >= 0) {
+            skkbot2::render::setLastMusicId(musicID);
+        }
         FMODAudioEngine::loadAndPlayMusic(path, time, musicID);
     }
 
@@ -498,7 +489,9 @@ class $modify(FMODAudioEngine) {
                          int channelID, bool noPrepare, bool dontReset) {
         traceMusicStart("queueStartMusic", static_cast<unsigned int>(musicID),
                         static_cast<unsigned int>(start));
-        skkbot2::render::setLastMusicId(musicID);
+        if (musicID >= 0 && channelID == 0) {
+            skkbot2::render::setLastMusicId(musicID);
+        }
         FMODAudioEngine::queueStartMusic(audioFilename, pitch, unknown, volume,
             loop, start, end, fadeIn, fadeOut, musicID, p10, channelID,
             noPrepare, dontReset);
@@ -509,7 +502,9 @@ class $modify(FMODAudioEngine) {
                     int musicID, bool noResume, bool dontReset) {
         traceMusicStart("startMusic", static_cast<unsigned int>(musicID),
                         static_cast<unsigned int>(start));
-        skkbot2::render::setLastMusicId(musicID);
+        if (musicID >= 0) {
+            skkbot2::render::setLastMusicId(musicID);
+        }
         FMODAudioEngine::startMusic(start, end, fadeIn, fadeOut, loop, musicID,
             noResume, dontReset);
     }
@@ -539,7 +534,9 @@ class $modify(FMODAudioEngine) {
                    bool shouldLoop, int musicID, int channelID,
                    bool dontReset) {
         traceMusicStart("loadMusic", static_cast<unsigned int>(musicID), 0);
-        skkbot2::render::setLastMusicId(musicID);
+        if (musicID >= 0 && channelID == 0) {
+            skkbot2::render::setLastMusicId(musicID);
+        }
         FMODAudioEngine::loadMusic(path, speed, unknown, volume, shouldLoop,
             musicID, channelID, dontReset);
     }

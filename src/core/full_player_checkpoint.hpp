@@ -101,6 +101,7 @@ struct FullPlayerCheckpoint {
     float trailingParticleLife = 0.f;
     float landParticlesAngle = 0.f, landParticleRelatedY = 0.f;
     int followRelated = 0;
+    std::vector<float> playerFollowFloats;
     int iconRequestID = 0, unkUnused = 0;
     float unkUnused3 = 0.f;
     float fallStartY = 0.f;

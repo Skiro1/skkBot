@@ -36,6 +36,10 @@ typedef CUresult (CUDAAPI *PFN_cuMemcpy2DAsync)(const CUDA_MEMCPY2D *pCopy, CUst
 typedef CUresult (CUDAAPI *PFN_cuStreamCreate)(CUstream *phStream, unsigned int Flags);
 typedef CUresult (CUDAAPI *PFN_cuStreamDestroy)(CUstream hStream);
 typedef CUresult (CUDAAPI *PFN_cuStreamSynchronize)(CUstream hStream);
+typedef CUresult (CUDAAPI *PFN_cuEventCreate)(CUevent *phEvent, unsigned int Flags);
+typedef CUresult (CUDAAPI *PFN_cuEventDestroy)(CUevent hEvent);
+typedef CUresult (CUDAAPI *PFN_cuEventRecord)(CUevent hEvent, CUstream hStream);
+typedef CUresult (CUDAAPI *PFN_cuStreamWaitEvent)(CUstream hStream, CUevent hEvent, unsigned int Flags);
 typedef CUresult (CUDAAPI *PFN_cuGetErrorString)(CUresult error, const char **pStr);
 typedef CUresult (CUDAAPI *PFN_cuGetErrorName)(CUresult error, const char **pStr);
 
@@ -58,6 +62,10 @@ struct CudaDriverFns {
     PFN_cuStreamCreate cuStreamCreate = nullptr;
     PFN_cuStreamDestroy cuStreamDestroy = nullptr;
     PFN_cuStreamSynchronize cuStreamSynchronize = nullptr;
+    PFN_cuEventCreate cuEventCreate = nullptr;
+    PFN_cuEventDestroy cuEventDestroy = nullptr;
+    PFN_cuEventRecord cuEventRecord = nullptr;
+    PFN_cuStreamWaitEvent cuStreamWaitEvent = nullptr;
     PFN_cuGetErrorString cuGetErrorString = nullptr;
     PFN_cuGetErrorName cuGetErrorName = nullptr;
 };
@@ -118,6 +126,10 @@ bool CudaInterop::loadSymbols() {
     s_cuda.cuStreamCreate = reinterpret_cast<PFN_cuStreamCreate>(getProc("cuStreamCreate"));
     s_cuda.cuStreamDestroy = reinterpret_cast<PFN_cuStreamDestroy>(getProc("cuStreamDestroy_v2", "cuStreamDestroy"));
     s_cuda.cuStreamSynchronize = reinterpret_cast<PFN_cuStreamSynchronize>(getProc("cuStreamSynchronize"));
+    s_cuda.cuEventCreate = reinterpret_cast<PFN_cuEventCreate>(getProc("cuEventCreate"));
+    s_cuda.cuEventDestroy = reinterpret_cast<PFN_cuEventDestroy>(getProc("cuEventDestroy_v2", "cuEventDestroy"));
+    s_cuda.cuEventRecord = reinterpret_cast<PFN_cuEventRecord>(getProc("cuEventRecord"));
+    s_cuda.cuStreamWaitEvent = reinterpret_cast<PFN_cuStreamWaitEvent>(getProc("cuStreamWaitEvent"));
     s_cuda.cuGetErrorString = reinterpret_cast<PFN_cuGetErrorString>(getProc("cuGetErrorString"));
     s_cuda.cuGetErrorName = reinterpret_cast<PFN_cuGetErrorName>(getProc("cuGetErrorName"));
 
@@ -147,12 +159,13 @@ bool CudaInterop::loadSymbols() {
     return true;
 }
 
-bool CudaInterop::initContext(CUcontext existingCtx) {
+bool CudaInterop::initContext(CUcontext existingCtx, CUstream targetStream) {
     if (!loadSymbols()) {
         return false;
     }
 
     destroy();
+    m_targetStream = targetStream;
 
     if (existingCtx) {
         m_ctx = existingCtx;
@@ -176,6 +189,15 @@ bool CudaInterop::initContext(CUcontext existingCtx) {
 
     s_cuda.cuCtxPushCurrent(m_ctx);
     CUresult res = s_cuda.cuStreamCreate(&m_stream, 0);
+    m_useEventSync = false;
+    if (res == CUDA_SUCCESS && s_cuda.cuEventCreate && s_cuda.cuEventDestroy &&
+        s_cuda.cuEventRecord && s_cuda.cuStreamWaitEvent) {
+        if (s_cuda.cuEventCreate(&m_copyDoneEvent, 0x2u) == CUDA_SUCCESS && m_copyDoneEvent) {
+            m_useEventSync = true;
+        } else {
+            m_copyDoneEvent = nullptr;
+        }
+    }
     CUcontext dummy = nullptr;
     s_cuda.cuCtxPopCurrent(&dummy);
 
@@ -185,6 +207,9 @@ bool CudaInterop::initContext(CUcontext existingCtx) {
         return false;
     }
 
+    skkbot2::log::info("[CUDA] Sync mode: {} (targetStream={})",
+                       m_useEventSync ? "event(async GPU)" : "streamSync(blocking CPU)",
+                       m_targetStream);
     m_initialized = true;
     return true;
 }
@@ -376,6 +401,12 @@ bool CudaInterop::copyGlBufferToNv12(int slot,
 
     s_cuda.cuGraphicsUnmapResources(1, &m_resources[slot], m_stream);
 
+    if (m_useEventSync && m_copyDoneEvent) {
+        s_cuda.cuEventRecord(m_copyDoneEvent, m_stream);
+        s_cuda.cuStreamWaitEvent(m_targetStream, m_copyDoneEvent, 0);
+    } else if (s_cuda.cuStreamSynchronize) {
+        s_cuda.cuStreamSynchronize(m_stream);
+    }
 
     if (needPush) {
         CUcontext dummy = nullptr;
@@ -448,7 +479,18 @@ bool CudaInterop::copyGlTexturesToNv12(int slotY, int slotUV,
     }
 
     s_cuda.cuGraphicsUnmapResources(2, resArr, m_stream);
-    if (needPush) { CUcontext d = nullptr; s_cuda.cuCtxPopCurrent(&d); }
+
+    if (m_useEventSync && m_copyDoneEvent) {
+        s_cuda.cuEventRecord(m_copyDoneEvent, m_stream);
+        s_cuda.cuStreamWaitEvent(m_targetStream, m_copyDoneEvent, 0);
+    } else if (s_cuda.cuStreamSynchronize) {
+        s_cuda.cuStreamSynchronize(m_stream);
+    }
+
+    if (needPush) {
+        CUcontext d = nullptr;
+        s_cuda.cuCtxPopCurrent(&d);
+    }
     return (r == CUDA_SUCCESS && r2 == CUDA_SUCCESS);
 }
 
@@ -463,6 +505,16 @@ void CudaInterop::syncStream() {
 
 void CudaInterop::destroy() {
     unregisterAll();
+
+    if (m_copyDoneEvent && m_ctx && s_cuda.cuEventDestroy) {
+        s_cuda.cuCtxPushCurrent(m_ctx);
+        s_cuda.cuEventDestroy(m_copyDoneEvent);
+        CUcontext dummy = nullptr;
+        s_cuda.cuCtxPopCurrent(&dummy);
+        m_copyDoneEvent = nullptr;
+    }
+    m_useEventSync = false;
+    m_targetStream = nullptr;
 
     if (m_stream) {
         s_cuda.cuCtxPushCurrent(m_ctx);

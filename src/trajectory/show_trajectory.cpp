@@ -34,6 +34,7 @@ Settings g_settings;
 
 bool g_simulating = false;
 bool g_simDead = false;
+bool g_simFullPhysics = false;
 float g_dtStep = 1.0f / 240.0f;
 bool g_dtStepValid = false;
 
@@ -41,6 +42,8 @@ bool isSimulating() { return g_simulating; }
 void setSimulating(bool v) { g_simulating = v; }
 bool isSimDead() { return g_simDead; }
 void setSimDead(bool v) { g_simDead = v; }
+bool isSimFullPhysics() { return g_simFullPhysics; }
+void setSimFullPhysics(bool v) { g_simFullPhysics = v; }
 Settings& settings() { return g_settings; }
 
 geode::Ref<PlayerObject> g_dummyJump = nullptr;
@@ -445,6 +448,55 @@ void drawCross(const cocos2d::CCPoint& pos, float size, const cocos2d::ccColor4F
 }
 
 
+bool stepHeadless(PlayLayer* layer, PlayerObject* player, float dtSeconds, bool noCollisions) {
+    if (!layer || !player || !(dtSeconds > 0.0f)) return false;
+
+    auto& state = layer->m_gameState;
+    const float warp = state.m_timeWarp;
+    const double dt = static_cast<double>(dtSeconds);
+
+    state.m_totalTime += dt;
+    if (warp > 0.0f) state.m_bestTime += dt / static_cast<double>(warp);
+    ++state.m_currentProgress;
+    state.m_positionHistoryTime += static_cast<unsigned int>(std::llround(std::max(0.0f, warp) * 1000.0f));
+    state.m_stepCommandIndex += 1;
+    player->m_totalTime += dt;
+
+    if (const float speed = state.m_timeModRelated; speed != 0.0f) {
+        state.m_timeModRelated = 0.0f;
+        state.m_timeModRelated2 = false;
+        player->updateTimeMod(speed, true);
+    }
+
+    clearCollisionLogs(player);
+
+    if (g_simDead || player->m_isDead) return false;
+
+    if (player->m_shipStreak) {
+        const int streakType = static_cast<int>(player->m_shipStreakType);
+        if (streakType < 2 || streakType > 6) {
+            player->m_shipStreakType = static_cast<ShipStreak>(2);
+        }
+    }
+
+    player->m_playEffects = false;
+    player->update(dtSeconds);
+    player->m_unkUnused3 = player->getRotation();
+    player->updateRotation(dtSeconds);
+    player->m_shipRotation = player->getPosition();
+
+    if (!noCollisions && layer->checkCollisions(player, dtSeconds, false) == 1) {
+        g_simDead = true;
+        player->m_isDead = true;
+    }
+
+    if (auto* em = layer->m_effectManager) {
+        em->postCollisionCheck();
+    }
+
+    return !g_simDead && !player->m_isDead;
+}
+
 void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourcePlayer,
                   bool isJumpInput, bool isPlayer2 = false) {
     if (!layer || !simPlayer || !sourcePlayer || !g_drawNode) return;
@@ -653,6 +705,8 @@ void reset() {
 
 static std::vector<geode::Hook*> s_simHooks;
 static int s_simHooksState = -1;
+static int s_externalSimRefs = 0;
+static bool s_trajectoryHooksWanted = false;
 
 void registerSimHooks(auto& self, std::initializer_list<std::string_view> keepEnabled = {}) {
     for (auto& [name, h] : self.m_hooks) {
@@ -667,13 +721,50 @@ void registerSimHooks(auto& self, std::initializer_list<std::string_view> keepEn
     }
 }
 
-void syncSimHooks(bool on) {
+static void applySimHooksState() {
+    const bool on = s_trajectoryHooksWanted || s_externalSimRefs > 0;
     if (s_simHooksState == static_cast<int>(on)) return;
     s_simHooksState = static_cast<int>(on);
     for (auto* h : s_simHooks) {
         if (!h) continue;
         if (on && !h->isEnabled()) (void)h->enable();
         else if (!on && h->isEnabled()) (void)h->disable();
+    }
+}
+
+void syncSimHooks(bool on) {
+    s_trajectoryHooksWanted = on;
+    applySimHooksState();
+}
+
+void retainSimHooks() {
+    ++s_externalSimRefs;
+    applySimHooksState();
+}
+
+void releaseSimHooks() {
+    if (s_externalSimRefs > 0) --s_externalSimRefs;
+    applySimHooksState();
+}
+
+ExternalSimScope::ExternalSimScope(bool fullPhysics) {
+    if (auto* engine = ReplayEngine::get()) {
+        previousEngineFlag = engine->simulatingPath;
+        engine->simulatingPath = true;
+    }
+    previousSimulating = g_simulating;
+    previousFullPhysics = g_simFullPhysics;
+    g_simulating = true;
+    g_simFullPhysics = fullPhysics;
+    retainSimHooks();
+}
+
+ExternalSimScope::~ExternalSimScope() {
+    releaseSimHooks();
+    g_simulating = previousSimulating;
+    g_simFullPhysics = previousFullPhysics;
+    if (auto* engine = ReplayEngine::get()) {
+        engine->simulatingPath = previousEngineFlag;
     }
 }
 
@@ -730,7 +821,12 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
     }
 
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
-        if (skk::trajectory::g_simulating) return false;
+        if (skk::trajectory::g_simulating) {
+            if (!skk::trajectory::g_simFullPhysics) return false;
+            auto* pl = PlayLayer::get();
+            if (pl && (player == pl->m_player1 || player == pl->m_player2)) return false;
+            return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
+        }
         return GJBaseGameLayer::canBeActivatedByPlayer(player, object);
     }
 
@@ -748,17 +844,17 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
         if (skk::trajectory::g_settings.noCollisions) return;
         if (!player || !objects || objectCount <= 0) return;
 
-        auto addCollisionObject = [](GameObject* obj, std::vector<GameObject*>& vec, int& count, int& index) {
-            if (count < index) {
-                vec.at(count) = obj;
-            } else {
-                vec.push_back(obj);
-                index++;
-            }
-            count++;
-        };
+        if (skk::trajectory::g_simFullPhysics) {
+            auto* pl = PlayLayer::get();
+            if (pl && (player == pl->m_player1 || player == pl->m_player2)) return;
+            GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);
+            return;
+        }
 
-        const cocos2d::CCRect playerRect = player->getObjectRect();
+        static thread_local std::vector<GameObject*> filtered;
+        filtered.clear();
+        filtered.reserve(static_cast<size_t>(std::max(0, objectCount)));
+
         for (int i = 0; i < objectCount; ++i) {
             GameObject* object = objects->at(i);
             if (!object || object->m_isGroupDisabled || object->m_isDisabled || object == m_anticheatSpike) {
@@ -766,33 +862,14 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
             }
 
             const auto type = object->m_objectType;
-            if (type == GameObjectType::Solid || type == GameObjectType::Breakable) {
-                addCollisionObject(object, m_solidCollisionObjects, m_solidCollisionObjectsCount, m_solidCollisionObjectsIndex);
-                continue;
-            }
-            if (type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard) {
-                addCollisionObject(object, m_hazardCollisionObjects, m_hazardCollisionObjectsCount, m_hazardCollisionObjectsIndex);
-                continue;
-            }
-            if (type == GameObjectType::Slope) {
-                const cocos2d::CCRect slopeRect = object->getObjectRect(2.0f, 2.0f);
-                if (!playerRect.intersectsRect(slopeRect)) continue;
-
-                const bool needsFix = !m_levelSettings->m_fixRadiusCollision || object->m_objectRadius <= 0.0;
-                if (object->m_shouldUseOuterOb && needsFix) {
-                    OBB2D* box = object->getOrientedBox();
-                    player->updateOrientedBox();
-                    OBB2D* playerBox = static_cast<GameObject*>(player)->getOrientedBox();
-                    if (!box->overlaps1Way(playerBox)) continue;
-                }
-
-                if (!player->m_isSideways) {
-                    player->collidedWithSlopeInternal(dt, object, false);
-                } else {
-                    player->handleRotatedCollisionInternal(dt, object, {0.0f, 0.0f, 0.0f, 0.0f}, false, false, true);
-                }
+            if (type == GameObjectType::Solid || type == GameObjectType::Breakable ||
+                type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard ||
+                type == GameObjectType::Slope) {
+                filtered.push_back(object);
             }
         }
+
+        GJBaseGameLayer::collisionCheckObjects(player, &filtered, static_cast<int>(filtered.size()), dt);
     }
 
     void flipGravity(PlayerObject* object, bool flip, bool noEffects) {
@@ -810,7 +887,9 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
         if (skk::trajectory::g_simulating) {
             auto* pl = PlayLayer::get();
             if (pl && player != pl->m_player1 && player != pl->m_player2) {
-                GJBaseGameLayer::playerTouchedRing(player, object);
+                if (skk::trajectory::g_simFullPhysics) {
+                    GJBaseGameLayer::playerTouchedRing(player, object);
+                }
             }
             return;
         }
@@ -860,7 +939,9 @@ class $modify(SkkTrajectoryPlayerObject, PlayerObject) {
         if (skk::trajectory::g_simulating) {
             auto* pl = PlayLayer::get();
             if (pl && this != pl->m_player1 && this != pl->m_player2) {
-                PlayerObject::ringJump(object, skipCheck);
+                if (skk::trajectory::g_simFullPhysics) {
+                    PlayerObject::ringJump(object, skipCheck);
+                }
             }
             return;
         }

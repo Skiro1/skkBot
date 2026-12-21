@@ -105,6 +105,7 @@ class Renderer {
         int bitrateMbps = 50;
         bool cudaZeroCopy = true;
         bool fastRender = false;
+        float shaderScale = 1.0f;
         bool audioEnabled = false;
         std::string audioCodec = "aac";
         int audioBitrate = 320;
@@ -156,6 +157,13 @@ class Renderer {
 public:
     enum class Stage { Drive, Sim, Grab, Preview, ViewUi, Swap, Frame };
     void noteStage(double ms, Stage which);
+    enum class SimStage { SeedGroup = 0, MoveActions = 1, UpdateVis = 2, PlayUpdate = 3, Count = 4 };
+    void noteSimStage(SimStage which, double seconds) {
+        if (!mRecording.load(std::memory_order_relaxed)) return;
+        const size_t i = static_cast<size_t>(which);
+        m_simStageSec[i] += seconds;
+        ++m_simStageCalls[i];
+    }
     static double nowWall();
     bool ringFull();
     bool waitForRingSpace(int timeoutMs);
@@ -316,6 +324,10 @@ private:
     uint64_t m_perfLastDriveCalls = 0;
     uint64_t m_perfLastStepCount = 0;
     double m_perfLastStageMs[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    double m_simStageSec[static_cast<size_t>(SimStage::Count)] = {};
+    uint64_t m_simStageCalls[static_cast<size_t>(SimStage::Count)] = {};
+    double m_perfLastSimSec[static_cast<size_t>(SimStage::Count)] = {};
+    uint64_t m_perfLastSimCalls[static_cast<size_t>(SimStage::Count)] = {};
     double m_perfLastGrabMs = 0.0;
     uint64_t m_perfLastGrabN = 0;
     int64_t m_encEagain = 0;
@@ -344,6 +356,7 @@ private:
     std::vector<AVPacket*> m_muxQueue;
     std::vector<AVPacket*> m_muxPool;
     bool m_muxClosed = false;
+    std::atomic<bool> m_muxFatalError{false};
     std::thread m_muxThread;
     static constexpr size_t kMaxMuxQueuePackets = 2048;
 
@@ -383,6 +396,7 @@ private:
     bool m_usingCudaZeroCopy = false;
     bool m_usingCudaTextureDirect = false;
     bool m_fastRender = false;
+    float m_shaderScale = 1.0f;
     AVBufferRef* m_hwDeviceCtx = nullptr;
     AVBufferRef* m_hwFramesCtx = nullptr;
     std::vector<AVFrame*> m_cudaFramePool;

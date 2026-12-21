@@ -1397,7 +1397,15 @@ class $modify(MacroPlayLayer, PlayLayer) {
     }
 
     CheckpointObject* createCheckpoint() {
+        int32_t* const uniqueIds = skk::gdUniqueIdCounter();
+        uint64_t* const varianceGen = skk::gdVarianceGenerator();
+        const int32_t savedUniqueId = uniqueIds ? *uniqueIds : 0;
+        const uint64_t savedVarianceGen = varianceGen ? *varianceGen : 0;
+
         auto* checkpoint = PlayLayer::createCheckpoint();
+
+        if (uniqueIds) *uniqueIds = savedUniqueId;
+        if (varianceGen) *varianceGen = savedVarianceGen;
         if (!checkpoint || skk::trajectory::isSimulating() ||
             (m_player1 && m_player1->m_isDead) ||
             (m_player2 && m_player2->m_isDead)) return checkpoint;
@@ -1487,7 +1495,8 @@ class $modify(MacroPlayLayer, PlayLayer) {
     }
 
     void applyReplayResetState(bool inPractice, int tick,
-                               bool platformerCheckpointMode = false) {
+                               bool platformerCheckpointMode = false,
+                               bool restoredFromSnapshot = false) {
         auto* engine = ReplayEngine::get();
 
         const bool checkpointMode = inPractice || platformerCheckpointMode;
@@ -1514,9 +1523,24 @@ class $modify(MacroPlayLayer, PlayLayer) {
                     ? "WIPE" : "KEEP");
         }
 
-        refreshRngState(true);
-        if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE || engine->pendingPlaybackStart) {
-            engine->forceLayerSeeds();
+        const bool preserveRestoredRng = !wipeCapture && restoredFromSnapshot;
+        if (!preserveRestoredRng) {
+            refreshRngState(true);
+            if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE || engine->pendingPlaybackStart) {
+                engine->forceLayerSeeds();
+            }
+        } else {
+            if (engine->engineMode == MODE_CAPTURE || engine->engineMode == MODE_EXECUTE || engine->pendingPlaybackStart) {
+                const uint64_t seed = engine->macroSetupSeed();
+                m_randomSeed = seed;
+                m_replayRandSeed = seed;
+            }
+            skkbot2::log::info(
+                "[RNG] reset preserved restored checkpoint RNG/advStates "
+                "(tick={} checkpoints={} restorePoints={})",
+                tick,
+                m_checkpointArray ? m_checkpointArray->count() : 0,
+                engine->storedRestorePoints.size());
         }
 
         engine->executeIndex = 0;
@@ -1920,8 +1944,9 @@ class $modify(MacroPlayLayer, PlayLayer) {
             if (m_player2) m_player2->m_totalTime = 0.0;
         }
 
+        const bool restoredFromSnapshot = (engine->captureRestoreSerial != restoreSerial);
         applyReplayResetState(m_isPracticeMode, m_gameState.m_currentProgress,
-                              m_isPlatformer);
+                              m_isPlatformer, restoredFromSnapshot);
     }
 
     void resetLevelFromStart() {

@@ -242,6 +242,11 @@ bool FboCapture::initCudaTextures(int count) {
             return false;
         }
     }
+    m_texBusy = std::make_unique<std::atomic<bool>[]>(count);
+    m_texBusyCount = count;
+    for (int i = 0; i < count; ++i) {
+        m_texBusy[i].store(false, std::memory_order_relaxed);
+    }
     m_texCursor = 0;
     glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
     return true;
@@ -356,6 +361,8 @@ void FboCapture::destroy() {
         if (tex) glDeleteTextures(1, &tex);
     }
     m_uvTexPool.clear();
+    m_texBusy.reset();
+    m_texBusyCount = 0;
     m_texCursor = 0;
     if (m_yFbo) {
         glDeleteFramebuffers(1, &m_yFbo);
@@ -417,12 +424,17 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
     if (!scene) {
         return;
     }
+    constexpr GLenum kGlMultisample = 0x809Du;
     const GLboolean prevScissor = static_cast<GLboolean>(glIsEnabled(GL_SCISSOR_TEST));
     const GLboolean prevStencil = static_cast<GLboolean>(glIsEnabled(GL_STENCIL_TEST));
+    const GLboolean prevMultisample = static_cast<GLboolean>(glIsEnabled(kGlMultisample));
     GLboolean prevColorMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
     glGetBooleanv(GL_COLOR_WRITEMASK, prevColorMask);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_STENCIL_TEST);
+    if (prevMultisample) {
+        glDisable(kGlMultisample);
+    }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
@@ -442,6 +454,9 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
     }
     if (prevScissor) {
         glEnable(GL_SCISSOR_TEST);
+    }
+    if (prevMultisample) {
+        glEnable(kGlMultisample);
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -503,6 +518,8 @@ void FboCapture::issueReadback(int64_t pts, int texSlot) {
     glUniform1f(m_uFadeY, m_fade);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_sceneTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glUniform1i(m_uTexY, 1);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -519,6 +536,8 @@ void FboCapture::issueReadback(int64_t pts, int texSlot) {
     glUniform1f(m_uFadeUV, m_fade);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_sceneTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glUniform1i(m_uTexUV, 1);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -689,7 +708,11 @@ bool FboCapture::pickHarvestSlot(int* slot) const {
 
 bool FboCapture::hasFreeSlot() const {
     if (m_cudaTextureDirect) {
-        return true;
+        if (!m_texBusy || m_texBusyCount <= 0) {
+            return false;
+        }
+        const int nextSlot = static_cast<int>(m_texCursor % static_cast<unsigned>(m_texBusyCount));
+        return !m_texBusy[nextSlot].load(std::memory_order_acquire);
     }
     for (int s = 0; s < PBO_COUNT; s++) {
         if (m_mapped[s] == nullptr && m_fence[s] == 0 && !m_heldInCuda[s]) {
@@ -708,6 +731,12 @@ void FboCapture::releaseSlot(int slot) {
         return;
     }
     m_encBusy[slot].store(false, std::memory_order_release);
+}
+
+void FboCapture::releaseTexSlot(int slot) {
+    if (m_texBusy && slot >= 0 && slot < m_texBusyCount) {
+        m_texBusy[slot].store(false, std::memory_order_release);
+    }
 }
 
 void FboCapture::releaseSync() {
@@ -750,6 +779,12 @@ bool FboCapture::grab(int64_t pts, GrabResult* out) {
             return false;
         }
         const int texSlot = static_cast<int>(m_texCursor % m_yTexPool.size());
+        if (m_texBusy && texSlot < m_texBusyCount) {
+            if (m_texBusy[texSlot].load(std::memory_order_acquire)) {
+                return false;
+            }
+            m_texBusy[texSlot].store(true, std::memory_order_release);
+        }
         ++m_texCursor;
         issueReadback(pts, texSlot);
         out->data = nullptr;
@@ -812,6 +847,12 @@ bool FboCapture::grab(int64_t pts, GrabResult* out) {
                     static_cast<unsigned>(st), m_issued, slot,
                     static_cast<unsigned long long>(m_fence[slot]));
             }
+            if (m_fence[slot]) {
+                glDeleteSync(reinterpret_cast<GLsync>(m_fence[slot]));
+                m_fence[slot] = 0;
+            }
+            m_heldInCuda[slot] = false;
+            m_encBusy[slot].store(false, std::memory_order_release);
         }
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     }

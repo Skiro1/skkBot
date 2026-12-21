@@ -13,6 +13,7 @@
 #include "hacks/physicsbypass.hpp"
 #include "hacks/win_refresh_clock.hpp"
 #include "physics/step_grid_hooks.hpp"
+#include "render/renderer.hpp"
 #include "skc/skc_batch_probe.hpp"
 #include "skc/skc_bot.hpp"
 #include "skc/skc_frame.hpp"
@@ -436,6 +437,8 @@ namespace {
     static double g_extraDelta = 0.0;
     static bool g_skipLayerPhysicsOnce = false;
     static bool g_zeroVisibilityDtOnce = false;
+static bool g_skipIntermediateVis = false;
+static float g_skippedVisDt = 0.0f;
     static bool g_inBatchPhysicsUpdate = false;
     static bool g_lastPlanWasFrozen = false;
     static int64_t g_lastPlanStepsServed = 0;
@@ -1311,7 +1314,6 @@ namespace {
             g_lastPlanStepsServed = 0;
             g_lastPlanSimDelta = 0.0;
             setExpectedTicks(0);
-            layer->updateCamera(static_cast<float>(frameDt));
             layer->updateVisibility(0.0f);
             batProbe(layer, 0, 0.0, planLevelBefore, engine);
             return;
@@ -1398,8 +1400,11 @@ namespace {
                     prevStepWarp = stepWarp;
                 }
                 const double stepDt = engine->fixedPhysicsDelta(stepWarp);
+                const bool skipVisNow = (renderingNow && (i + 1 < steps));
+                g_skipIntermediateVis = skipVisNow;
                 setExpectedTicks(1);
                 layer->GJBaseGameLayer::update(static_cast<float>(stepDt));
+                g_skipIntermediateVis = false;
                 ++stepsServed;
                 simDeltaServed += stepDt;
 #if defined(GEODE_IS_WINDOWS)
@@ -1407,8 +1412,16 @@ namespace {
 #endif
                 if (i + 1 < steps) {
                     const double ltNow = layer->m_gameState.m_levelTime;
-                    if (ltNow < planLevelBefore - 1e-6) break;
+                    if (ltNow < planLevelBefore - 1e-6) {
+                        g_skippedVisDt = 0.0f;
+                        break;
+                    }
                 }
+            }
+            if (g_skippedVisDt > 0.0f) {
+                const float remDt = g_skippedVisDt;
+                g_skippedVisDt = 0.0f;
+                layer->updateVisibility(remDt);
             }
         }
 
@@ -1518,19 +1531,51 @@ class $modify(TickControlPlayLayer, PlayLayer) {
 
     void update(float dt) {
         ReplayEngine::get()->processHotkeys();
+        auto& ren = skkbot2::render::Renderer::get();
+        if (ren.isRecording()) {
+            const double t0 = skkbot2::render::Renderer::nowWall();
+            PlayLayer::update(dt);
+            ren.noteSimStage(skkbot2::render::Renderer::SimStage::PlayUpdate,
+                             skkbot2::render::Renderer::nowWall() - t0);
+            return;
+        }
         PlayLayer::update(dt);
     }
 
     void updateVisibility(float dt) {
+        auto& ren = skkbot2::render::Renderer::get();
         if (g_zeroVisibilityDtOnce) {
             m_fields->pulseFixAccum = 0.0;
+            if (ren.isRecording()) {
+                const double t0 = skkbot2::render::Renderer::nowWall();
+                PlayLayer::updateVisibility(0.0f);
+                ren.noteSimStage(skkbot2::render::Renderer::SimStage::UpdateVis,
+                                 skkbot2::render::Renderer::nowWall() - t0);
+                return;
+            }
             PlayLayer::updateVisibility(0.0f);
             return;
         }
         auto* engine = ReplayEngine::get();
+        if (g_skipIntermediateVis && ren.isRecording()) {
+            g_skippedVisDt += dt;
+            return;
+        }
+        float effectiveDt = dt;
+        if (g_skippedVisDt > 0.0f) {
+            effectiveDt += g_skippedVisDt;
+            g_skippedVisDt = 0.0f;
+        }
         (void)engine;
         m_fields->pulseFixAccum = 0.0;
-        PlayLayer::updateVisibility(dt);
+        if (ren.isRecording()) {
+            const double t0 = skkbot2::render::Renderer::nowWall();
+            PlayLayer::updateVisibility(effectiveDt);
+            ren.noteSimStage(skkbot2::render::Renderer::SimStage::UpdateVis,
+                             skkbot2::render::Renderer::nowWall() - t0);
+            return;
+        }
+        PlayLayer::updateVisibility(effectiveDt);
     }
 };
 
@@ -1820,6 +1865,8 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
     }
 
     void processMoveActionsStep(float dt, bool visibleFrame) {
+        auto& ren = skkbot2::render::Renderer::get();
+        const bool profRen = ren.isRecording();
         const auto& skcBot = skk::skc::Bot::get();
         const bool skcActive = skcBot.isRecording() || skcBot.isPlaying();
         auto* engine = ReplayEngine::get();
@@ -1829,7 +1876,32 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
         if ((skcActive || skkActive) &&
             (static_cast<GJBaseGameLayer*>(this) == static_cast<GJBaseGameLayer*>(PlayLayer::get()) ||
              skk::gameplay::isEditorPlaytest())) {
+            const double seedT0 = profRen ? skkbot2::render::Renderer::nowWall() : 0.0;
             const uint64_t seed = skk::currentAttemptSeed();
+            const double curLevelTime = m_gameState.m_levelTime;
+
+            static constexpr size_t kFastGroupLimit = 10000;
+            static std::array<uint64_t, kFastGroupLimit> s_groupGen = {};
+            static uint64_t s_gen = 1;
+            static uint64_t s_lastSeed = 0;
+            static GJBaseGameLayer* s_lastLayer = nullptr;
+            static double s_lastLevelTime = -1.0;
+            static std::vector<int> s_extraSeededGroups;
+
+            if (this != s_lastLayer || seed != s_lastSeed ||
+                curLevelTime < s_lastLevelTime ||
+                (curLevelTime <= 0.0 && s_lastLevelTime > 0.0)) {
+                ++s_gen;
+                if (s_gen == 0) {
+                    s_groupGen.fill(0);
+                    s_gen = 1;
+                }
+                s_extraSeededGroups.clear();
+                s_lastLayer = this;
+                s_lastSeed = seed;
+            }
+            s_lastLevelTime = curLevelTime;
+
             auto hashObject = [seed](GameObject* object, int group, int index) -> int {
                 const uint64_t h =
                     seed *
@@ -1844,6 +1916,17 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
                 return static_cast<int>(h % 1777ULL);
             };
             auto seedGroup = [&](int group) {
+                if (group < 0) return;
+                if (static_cast<size_t>(group) < kFastGroupLimit) {
+                    if (s_groupGen[static_cast<size_t>(group)] == s_gen) return;
+                    s_groupGen[static_cast<size_t>(group)] = s_gen;
+                } else {
+                    if (std::find(s_extraSeededGroups.begin(), s_extraSeededGroups.end(), group) !=
+                        s_extraSeededGroups.end()) {
+                        return;
+                    }
+                    s_extraSeededGroups.push_back(group);
+                }
                 cocos2d::CCArray* objects = this->getGroup(group);
                 if (!objects) return;
                 const int count = static_cast<int>(objects->count());
@@ -1865,8 +1948,25 @@ class $modify(PhysicsControlLayer, GJBaseGameLayer) {
             for (auto const& a : m_gameState.m_moveEffectInstances) {
                 seedGroup(a.m_targetID);
             }
+            for (auto const& a : m_gameState.m_fadeEffectInstances) {
+                seedGroup(a.m_targetID);
+            }
+            for (auto const& a : m_gameState.m_tintEffectInstances) {
+                seedGroup(a.m_targetID);
+            }
+            if (profRen) {
+                ren.noteSimStage(skkbot2::render::Renderer::SimStage::SeedGroup,
+                                 skkbot2::render::Renderer::nowWall() - seedT0);
+            }
         }
 
+        if (profRen) {
+            const double t0 = skkbot2::render::Renderer::nowWall();
+            GJBaseGameLayer::processMoveActionsStep(dt, visibleFrame);
+            ren.noteSimStage(skkbot2::render::Renderer::SimStage::MoveActions,
+                             skkbot2::render::Renderer::nowWall() - t0);
+            return;
+        }
         GJBaseGameLayer::processMoveActionsStep(dt, visibleFrame);
     }
 };

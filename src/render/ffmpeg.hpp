@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -125,9 +126,16 @@ static const char* const FFMPEG_SYMBOLS[] = {
     "av_log_set_level",
 };
 
+inline std::mutex g_ffLogMu;
 inline std::string g_lastFfLogMsg;
-inline void clearLastFfLogMsg() { g_lastFfLogMsg.clear(); }
-inline const std::string& getLastFfLogMsg() { return g_lastFfLogMsg; }
+inline void clearLastFfLogMsg() {
+    std::lock_guard<std::mutex> lk(g_ffLogMu);
+    g_lastFfLogMsg.clear();
+}
+inline std::string getLastFfLogMsg() {
+    std::lock_guard<std::mutex> lk(g_ffLogMu);
+    return g_lastFfLogMsg;
+}
 
 inline void ffLogCallback(void* ptr, int level, const char* fmt, va_list vl) {
     if (level > AV_LOG_INFO) return;
@@ -139,7 +147,10 @@ inline void ffLogCallback(void* ptr, int level, const char* fmt, va_list vl) {
     }
     if (len == 0) return;
     if (level <= AV_LOG_ERROR) {
-        g_lastFfLogMsg = line;
+        {
+            std::lock_guard<std::mutex> lk(g_ffLogMu);
+            g_lastFfLogMsg = line;
+        }
         skkbot2::log::error("[FFMPEG] {}", line);
     } else if (level <= AV_LOG_WARNING) {
         skkbot2::log::warn("[FFMPEG] {}", line);

@@ -60,7 +60,7 @@ class AudioCapture {
 
     void pump(double levelTime);
 
-    void anchorAt(double levelTime, double trackPositionSeconds);
+    void anchorAt(double levelTime, double trackPositionSeconds, bool allowPreroll = true);
 
     void seedLastLevelTime(double t) { m_lastLevelTime = t; }
 

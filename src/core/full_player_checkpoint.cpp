@@ -244,8 +244,9 @@ FullPlayerCheckpoint FullPlayerCheckpoint::store(PlayerObject* p) {
     FullPlayerCheckpoint cp;
     if (!p) return cp;
 
-    cp.p_x = p->m_position.x;
-    cp.p_y = p->m_position.y;
+    const auto pos = p->getPosition();
+    cp.p_x = pos.x;
+    cp.p_y = pos.y;
     cp.p_rotation = p->getRotation();
     cp.rotationSpeed = p->m_rotationSpeed;
     cp.shipRotX = p->m_shipRotation.x;
@@ -368,6 +369,7 @@ FullPlayerCheckpoint FullPlayerCheckpoint::store(PlayerObject* p) {
     cp.landParticlesAngle = p->m_landParticlesAngle;
     cp.landParticleRelatedY = p->m_landParticleRelatedY;
     cp.followRelated = p->m_followRelated;
+    cp.playerFollowFloats = p->m_playerFollowFloats;
     cp.iconRequestID = p->m_iconRequestID;
     cp.unkUnused = p->m_unkUnused;
     cp.unkUnused3 = p->m_unkUnused3;
@@ -557,6 +559,9 @@ void FullPlayerCheckpoint::apply(PlayerObject* p) const {
     p->m_landParticlesAngle = landParticlesAngle;
     p->m_landParticleRelatedY = landParticleRelatedY;
     p->m_followRelated = followRelated;
+    if (!playerFollowFloats.empty()) {
+        p->m_playerFollowFloats = playerFollowFloats;
+    }
     p->m_iconRequestID = iconRequestID;
     p->m_unkUnused = unkUnused;
     p->m_unkUnused3 = unkUnused3;

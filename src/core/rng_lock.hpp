@@ -28,6 +28,9 @@ inline uint32_t lcgOutput(uint64_t state) {
 uint64_t* gdPrimaryRng();
 uint64_t* gdTeleportRng();
 
+int32_t* gdUniqueIdCounter();
+uint64_t* gdVarianceGenerator();
+
 TripleRngState captureTripleRng();
 
 void restoreTripleRng(TripleRngState const& state);

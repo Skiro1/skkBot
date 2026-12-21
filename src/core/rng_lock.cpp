@@ -32,6 +32,58 @@ uint64_t* gdTeleportRng() {
         geode::base::get() + skk::offsets::kRngTeleportGlobalRva);
 }
 
+#ifdef GEODE_IS_WINDOWS
+namespace {
+template <typename T>
+T* resolveRipGlobalFromSite(const skk::offsets::Site& site, size_t dispOffset,
+                            size_t instrEndOffset, uintptr_t expectedRva) {
+    auto* base = reinterpret_cast<uint8_t*>(geode::base::get());
+    const size_t size = skk::offsets::moduleSizeOf(base);
+    if (!base || size == 0) return nullptr;
+    auto addr = skk::offsets::resolve(site, base, size);
+    if (!addr) {
+        skkbot2::log::warn("[RNG] '{}' signature not found — guard disabled", site.name);
+        return nullptr;
+    }
+    const size_t off = *addr - reinterpret_cast<uintptr_t>(base);
+    if (off + instrEndOffset > size || dispOffset + 4 > instrEndOffset) return nullptr;
+    int32_t rel = 0;
+    std::memcpy(&rel, base + off + dispOffset, sizeof(rel));
+    const uintptr_t targetRva = static_cast<uintptr_t>(
+        static_cast<intptr_t>(off + instrEndOffset) + rel);
+    if (targetRva + sizeof(T) > size) return nullptr;
+    if (targetRva != expectedRva) {
+        skkbot2::log::warn(
+            "[RNG] '{}' target moved: 0x{:X} (expected 0x{:X})",
+            site.name, targetRva, expectedRva);
+    }
+    return reinterpret_cast<T*>(base + targetRva);
+}
+}
+#endif
+
+int32_t* gdUniqueIdCounter() {
+#ifdef GEODE_IS_WINDOWS
+    static int32_t* const ptr = resolveRipGlobalFromSite<int32_t>(
+        skk::offsets::kUniqueIdCounterSite, 5, 9,
+        skk::offsets::kUniqueIdCounterGlobalRva);
+    return ptr;
+#else
+    return nullptr;
+#endif
+}
+
+uint64_t* gdVarianceGenerator() {
+#ifdef GEODE_IS_WINDOWS
+    static uint64_t* const ptr = resolveRipGlobalFromSite<uint64_t>(
+        skk::offsets::kVarianceGeneratorSite, 10, 18,
+        skk::offsets::kVarianceGeneratorGlobalRva);
+    return ptr;
+#else
+    return nullptr;
+#endif
+}
+
 
 TripleRngState captureTripleRng() {
     TripleRngState s;

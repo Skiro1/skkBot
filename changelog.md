@@ -1,3 +1,22 @@
+# v0.1.82 (2026-12-21)
+Major render performance/stability improvements, GD 2.2 audio trigger & StartPos fixes, and SKK/SKC Record RNG/camera determinism fixes.
+
+## Improvements
+- **Faster rendering & async CUDA GPU sync**: replaced blocking `cuStreamSynchronize` with non-blocking GPU events (`cuEventRecord` + `cuStreamWaitEvent`), expanded the CUDA texture-direct pool to 18 slots with per-slot busy tracking, and skipped redundant intermediate `updateVisibility` calls during per-step render loops (shake/warp) by accumulating their `dt` into the final step of the frame.
+- **Faster variance seeding (`m_varianceIndex` cache)**: added a per-attempt O(1) cache for already-seeded Area/Follow effect groups in `processMoveActionsStep` (auto-reset on seed/layer change or level-time rewind), removing heavy CPU spikes across Record, Play, and Render (e.g. `seedGroup` dropped from 3.56 ms/f avg / 8.54 ms/f peak to ~0.004 ms/f on `SKRTSKRTSKRTSKRT`).
+- **Optional Shader Scale (`RENDER -> VIDEO`)**: added a `Shader Scale` setting (`0.25x–1.00x`, default `1.00x`) to lower `ShaderLayer`'s internal buffer resolution during rendering on shader-heavy 2.2 levels (restored to `1.00x` after rendering).
+- **Minor GPU capture optimizations**: `GL_NEAREST` filtering for the 1:1 Y pass (`GL_LINEAR` restored for half-res UV) and disabling `GL_MULTISAMPLE` around `scene->visit()` with full state restore.
+
+## Fixes
+- **Fixed GD 2.2 audio triggers (`queueStartMusic` / `Edit Song`) during render**: `unpauseRenderAudio()` no longer force-unpauses individual channels in `m_channelIDToChannel` (previously caused queued songs to jump ahead by 1.5–2.8s in `GRIEF`); `s_lastMusicId` is no longer overwritten by invalid `-1` IDs or secondary trigger channels.
+- **Fixed StartPos render audio with GD 2.2 triggers**: `begin()` and `frameIndex == 0` preserve GD 2.2's live music channel state (offset/speed/pitch) instead of restarting from 0, and `anchorAt()` skips pre-roll on StartPos with a live channel.
+- **Fixed Record-only camera/object shift at low speedhack (BUG-220)**: removed the extra `updateCamera(frameDt)` call on 0-step frames in `applyCustomTickPlan` (SKK & SKC).
+- **Fixed checkpoint & RNG determinism**: preserved `unique_id_counter` and `variance_generator` around `PlayLayer::createCheckpoint()` (GD 2.2091), kept deterministic `m_varianceValues` and `m_persistentItemCountMap` (including when checkpoint variance is empty), included `m_fadeEffectInstances` / `m_tintEffectInstances` in `processMoveActionsStep`, preserved `m_randomSeed` under `preserveRestoredRng`, and used `advRandomReseedAt` in SKC.
+- **Fixed renderer safety & thread lifecycle**: deleted/reset stalled `GLsync` fences on timeout, ensured safe teardown order (`CudaInterop::destroy()` before `buffer_unref(&m_hw*Ctx)` and deferred cleanup after detached encoder exit), guarded `g_lastFfLogMsg` with a mutex, stopped renders cleanly on fatal mux write errors, unblocked `m_muxQueue` on `stop()` timeout, and fixed `probeHwFrames` config enumeration and its non-Windows stub signature.
+- **Fixed ASSIST GUI header**: restored the pinned `VISUAL` heading (`scale 1.0`, matching `VIDEO` in `RENDER`).
+
+---
+
 # v0.1.81 (2026-12-18)
 SKK4 format (SKK3-compatible), SKK playback fixes, and macro import fixes.
 

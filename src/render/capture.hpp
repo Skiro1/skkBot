@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace skkbot2 {
@@ -29,6 +30,8 @@ class FboCapture {
     bool grab(int64_t pts, GrabResult* out);
 
     void releaseSlot(int slot);
+
+    void releaseTexSlot(int slot);
 
     bool hasFreeSlot() const;
 
@@ -86,6 +89,8 @@ class FboCapture {
     std::vector<unsigned> m_yFboPool;
     std::vector<unsigned> m_uvTexPool;
     std::vector<unsigned> m_uvFboPool;
+    std::unique_ptr<std::atomic<bool>[]> m_texBusy;
+    int m_texBusyCount = 0;
     unsigned m_texCursor = 0;
     unsigned m_vao = 0;
     unsigned m_vbo = 0;
