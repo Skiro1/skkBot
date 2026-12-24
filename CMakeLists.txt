@@ -60,6 +60,7 @@ set(SKKBOT2_SOURCES
     src/hacks/safe_mode.cpp
     src/hacks/physics21.cpp
     src/hacks/frame_align.cpp
+    src/hacks/eclipse_compat.cpp
     src/hacks/auto_checkpoint_tps.cpp
     src/trajectory/show_trajectory.cpp
     src/physics/step_grid_hooks.cpp

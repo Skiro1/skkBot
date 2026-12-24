@@ -1,3 +1,19 @@
+# v0.1.84 (2026-12-25)
+SKK end-level fix, logging default fix, and Eclipse speedhack compatibility guard.
+
+## Fixes
+- **Fixed SKK player getting stuck during level end animation**: playback no longer pins per-frame/anchor player state while GD's end animation is running (SKC was not affected).
+- **Fixed recording start on level complete screen**: the Record action is now blocked when the level is already completed / end animation has started (unsafe case).
+- **Fixed file logging being enabled on startup**: skkBot2 now respects saved logging settings (`File Logging` / `Log Level`, default OFF) instead of forcing logs on at launch.
+
+## Compatibility
+- **Eclipse Speedhack guard**: when Eclipse Menu is loaded, skkBot2 detects an enabled Eclipse speedhack toggle and disables it in Eclipse config, then shows a warning. Use skkBot2's own Speedhack (+ Sync Music). Note: this resets the config toggle, but may not instantly stop an already active in-memory Eclipse speedhack in the current session.
+
+## Experimental
+- **Frame Align Patch UI polish**: moved to `Settings -> Accuracy` and renamed/simplified (`Frame Align Patch (EXPERIMENT)`); logs remain in `Settings -> Logging`.
+
+---
+
 # v0.1.83 (2026-12-25)
 Timing determinism fixes for Lock Delta / capture restore and a small physics/render optimization.
 

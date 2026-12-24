@@ -1562,6 +1562,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         if (!engine->anchorReconciliation || !playLayer || !anchors) {
             return;
         }
+        if (m_levelEndAnimationStarted) {
+            return;
+        }
 
         const bool modeOnlySync = [&] {
             if (!engine->perFrameReconciliation || !engine->skMode) {
@@ -1813,6 +1816,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer* playLayer = this;
         auto* perFrames = engine->activePerFrames();
         if (!engine->perFrameReconciliation || !playLayer || !perFrames || !engine->skMode) {
+            return;
+        }
+        if (m_levelEndAnimationStarted) {
             return;
         }
         if (perFrames->empty()) return;
@@ -2185,6 +2191,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer* playLayer = this;
         auto* perFrames = engine->activePerFrames();
         if (!engine->perFrameReconciliation || !playLayer || !perFrames || !engine->skMode) {
+            return;
+        }
+        if (m_levelEndAnimationStarted) {
             return;
         }
 

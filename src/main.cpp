@@ -75,8 +75,15 @@ static PatchCleanup g_patchCleanup;
 
 $on_mod(Loaded) {
     auto& logger = skkbot2::Logger::get();
-    logger.setLevel(skkbot2::Logger::Info);
-    logger.setFileLogging(true);
+    {
+        auto* mod = Mod::get();
+        const bool fileOn = mod->getSavedValue<bool>("gui_file_logging", false);
+        const bool splitOn = mod->getSavedValue<bool>("gui_split_logs", false);
+        const int lvl = std::clamp(mod->getSavedValue<int>("gui_log_level", 4), 0, 4);
+        logger.setLevel(static_cast<skkbot2::Logger::Level>(lvl));
+        logger.setFileLogging(fileOn);
+        logger.setSplitFiles(splitOn);
+    }
     skkbot2::memtrack::initModules();
 
     static uintptr_t s_geodeCallSite = 0;

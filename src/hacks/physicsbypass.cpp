@@ -10,6 +10,7 @@
 #include "core/memory_patch.hpp"
 #include "gui/skkbot_gui.hpp"
 #include "hacks/autoclicker.hpp"
+#include "hacks/eclipse_compat.hpp"
 #include "hacks/physicsbypass.hpp"
 #include "hacks/win_refresh_clock.hpp"
 #include "physics/step_grid_hooks.hpp"
@@ -1749,6 +1750,7 @@ void update(float dt) {
           skkbot2::hot::Timed skkbot2Timing(skkbot2::hot::SchedUpdate);
           skkbot2::hot::bumpVisualFrame();
           skkbot2::step_trace::refreshCache();
+          skkbot2::eclipse_compat::tickDisableSpeedhack();
         FrameStepper::get().updateAutoPause();
 
 

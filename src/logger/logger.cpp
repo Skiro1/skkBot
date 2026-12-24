@@ -16,11 +16,10 @@ Logger& Logger::get() {
 }
 
 Logger::Logger()
-    : m_level(Info)
+    : m_level(None)
     , m_fileLogging(false)
     , m_splitFiles(false)
     , m_sessionMode(SessionMode::None) {
-    log(Info, "skkBot2 logger initialized");
 }
 
 Logger::~Logger() {

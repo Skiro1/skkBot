@@ -43,6 +43,9 @@ inline bool startRecording(std::string const& macroName) {
         if (!playLayer || !playLayer->m_level) {
             return false;
         }
+        if (playLayer->m_hasCompletedLevel || playLayer->m_levelEndAnimationStarted) {
+            return false;
+        }
 
         auto* engine = ReplayEngine::get();
         if (engine && engine->engineMode != MODE_DISABLED) {
@@ -70,6 +73,9 @@ inline bool startRecording(std::string const& macroName) {
     auto* engine = ReplayEngine::get();
 
     if (!playLayer || !playLayer->m_level) {
+        return false;
+    }
+    if (playLayer->m_hasCompletedLevel || playLayer->m_levelEndAnimationStarted) {
         return false;
     }
 
