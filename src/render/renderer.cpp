@@ -2189,7 +2189,14 @@ if (pl->m_musicPrepared) {
     m_encCudaCopyMs = 0.0;
     m_encCudaFrames = 0;
     m_encEagain = 0;
-    m_batchLimit = m_fastRender ? kBatchMax : 3;
+    {
+        const uint64_t pixels = static_cast<uint64_t>(mWidth) *
+                                static_cast<uint64_t>(mHeight);
+        if (pixels <= 1920ull * 1080ull) m_batchMaxEffective = kBatchMax;
+        else if (pixels <= 2560ull * 1440ull) m_batchMaxEffective = 4;
+        else m_batchMaxEffective = 2;
+    }
+    m_batchLimit = std::min(m_batchMaxEffective, m_fastRender ? kBatchMax : 3);
     m_batchFullStreak = 0;
     m_batchShortStreak = 0;
     m_pauseLogged = false;
@@ -2585,7 +2592,7 @@ void Renderer::drive(GJBaseGameLayer* layer,
         m_batchShortStreak = 0;
         m_batchFullStreak = 0;
     } else if (full && m_batchFullStreak >= kGrowStreak &&
-               m_batchLimit < kBatchMax) {
+               m_batchLimit < m_batchMaxEffective) {
         ++m_batchLimit;
         m_batchShortStreak = 0;
         m_batchFullStreak = 0;

@@ -240,6 +240,7 @@ private:
 
     int m_batchLimit = 3;
     static constexpr int kBatchMax = 10;
+    int m_batchMaxEffective = kBatchMax;
     int m_batchFullStreak = 0;
     int m_batchShortStreak = 0;
     static constexpr int kGrowStreak = 2;

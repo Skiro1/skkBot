@@ -12,6 +12,7 @@
 #include "core/paths.hpp"
 #include "core/practice_fix_bridge.hpp"
 #include "core/playback_align.hpp"
+#include "hacks/frame_align.hpp"
 #include "hacks/physicsbypass.hpp"
 #include "render/renderer.hpp"
 #include "trajectory/trajectory.hpp"
@@ -627,7 +628,7 @@ int ReplayEngine::reconcileCaptureRestore(PlayLayer* playLayer, int tick) {
             const bool snapshotHeld =
                 heldIt != player->m_holdingButtons.end() && heldIt->second;
             const bool physicalHeld = physicalHoldActive(
-                mode, button, slot == 1, player->m_controlsDisabled);
+                mode, button, slot == 1, player->m_controlsDisabled, false);
 
             const bool rawP2 = handleButtonPlayer2Param(slot == 1, flip);
             const bool storedP2 = hasSecondPlayer ? rawP2 : false;
@@ -1679,6 +1680,16 @@ class $modify(MacroPlayLayer, PlayLayer) {
             constexpr float kAlignLoose = 500.0f;
 
             auto alignByPosition = [&](float alignRefX, float alignRefY) -> bool {
+                if (skkbot2::framealign::logsEnabled()) {
+                    skkbot2::Logger::get().info(
+                        "[FRAME-ALIGN] alignByPosition ENTER ref=({:.3f},{:.3f}) mode={} skMode={} tick={} startPos={} anchors={} perFrames={}",
+                        alignRefX, alignRefY,
+                        static_cast<int>(engine->engineMode), engine->skMode ? 1 : 0,
+                        engine->tickOffset,
+                        this->m_startPosObject ? 1 : 0,
+                        anchors ? static_cast<int>(anchors->size()) : -1,
+                        engine->activePerFrames() ? static_cast<int>(engine->activePerFrames()->size()) : -1);
+                }
                 if (!engine->skMode || engine->activePersistencePlaybackAttempt() || !haveRef) {
                     return false;
                 }
@@ -1722,6 +1733,18 @@ class $modify(MacroPlayLayer, PlayLayer) {
                 engine->clearStartPosWarning();
                 return true;
             };
+
+            if (skkbot2::framealign::logsEnabled()) {
+                skkbot2::Logger::get().info(
+                    "[FRAME-ALIGN] PLAY reset context: startPosObj={} recordedFromStartPos={} recordedAtLevelStart={} startPosMatch={} recStart=({:.3f},{:.3f}) ref=({:.3f},{:.3f}) midRun={} recFirstTick={} recFirstP1=({:.3f},{:.3f}) tick={} skMode={} mode={}",
+                    m_startPosObject ? 1 : 0,
+                    recordedFromStartPos ? 1 : 0,
+                    recordedAtLevelStart ? 1 : 0,
+                    startPosMatch ? 1 : 0,
+                    recStartX, recStartY, refX, refY,
+                    midRun ? 1 : 0, recFirstTick, recFirstX, recFirstY,
+                    engine->tickOffset, engine->skMode ? 1 : 0, static_cast<int>(engine->engineMode));
+            }
 
             if (m_startPosObject && startPosMatch) {
                 if (!midRun) {

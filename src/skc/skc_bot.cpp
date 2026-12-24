@@ -743,7 +743,7 @@ void Bot::reconcileCaptureRestore(uint32_t frame) {
             const bool snapshotHeld = heldIt != player->m_holdingButtons.end() &&
                                       heldIt->second;
             const bool physicalHeld = physicalHoldActive(
-                mode, button, slot == 1, player->m_controlsDisabled);
+                mode, button, slot == 1, player->m_controlsDisabled, false);
             if (snapshotHeld == physicalHeld) {
                 m_holdShadow[slot][button] = snapshotHeld;
                 continue;

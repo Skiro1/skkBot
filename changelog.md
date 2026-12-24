@@ -1,3 +1,19 @@
+# v0.1.83 (2026-12-25)
+Timing determinism fixes for Lock Delta / capture restore and a small physics/render optimization.
+
+## Improvements
+- **Faster zero-step frames (OdPose-style visFast)**: skips redundant `updateVisibility(0.0f)` work on 0-step frames when visibility inputs did not change (no physics/RNG/determinism impact).
+
+## Fixes
+- **Fixed Lock Delta slowdown/jitter on V-Sync (BUG-221)**: cadence learning now tolerates normal V-Sync timer jitter (IQR-based window), and Lock Delta warm-up no longer feeds a stale nominal interval before cadence is learned.
+- **Fixed auto-jump after practice/checkpoint restore (SKC/SKK capture reconciliation)**: left mouse button is no longer treated as a physical jump hold during restore reconciliation, preventing false press/release injection.
+- **Fixed 4K render GPU spikes**: limited effective batched render count on high resolutions (4K+ uses a smaller batch cap) to avoid expensive large `scene->visit()` spikes.
+
+## Experimental
+- **Frame-align diagnostics/patch (OFF by default)**: added `Frame Align Logs` (Settings -> Logging) and an experimental `Frame Align Patch` (Settings -> Accuracy) for investigating StartPos/speed-portal/cube-snap frame-alignment desyncs. The patch is risky and can cause desync; use only for testing.
+
+---
+
 # v0.1.82 (2026-12-21)
 Major render performance/stability improvements, GD 2.2 audio trigger & StartPos fixes, and SKK/SKC Record RNG/camera determinism fixes.
 

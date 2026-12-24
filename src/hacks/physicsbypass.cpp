@@ -444,6 +444,110 @@ static float g_skippedVisDt = 0.0f;
     static int64_t g_lastPlanStepsServed = 0;
     static double g_lastPlanSimDelta = 0.0;
 
+    struct VisFastInputs {
+        const void* layer = nullptr;
+        const void* audioLayer = nullptr;
+        const void* player1 = nullptr;
+        const void* player2 = nullptr;
+        uint64_t epoch = 0;
+        double levelTime = 0.0;
+        double totalTime = 0.0;
+        float cameraX = 0.0f;
+        float cameraY = 0.0f;
+        float cameraZoom = 0.0f;
+        float levelFlip = 0.0f;
+        float timeWarp = 0.0f;
+        float audioScale = 0.0f;
+        float metering = 0.0f;
+        float winW = 0.0f;
+        float winH = 0.0f;
+        bool shakeEnabled = false;
+        bool flipAnim = false;
+        bool isFlipped = false;
+        bool dual = false;
+        bool skipAudioStep = false;
+    };
+    static bool g_visFastHave = false;
+    static VisFastInputs g_visFastLast{};
+    static bool g_allowZeroVisSkip = false;
+    static uint64_t g_visFastEpoch = 0;
+    static uint64_t g_visFastZeroCalls = 0;
+    static uint64_t g_visFastSkipped = 0;
+
+    static void visFastTouch() {
+        ++g_visFastEpoch;
+        g_visFastHave = false;
+    }
+
+    static bool captureVisFast(PlayLayer* pl, VisFastInputs& out) {
+        if (!pl) return false;
+        out = VisFastInputs{};
+        out.layer = pl;
+        out.epoch = g_visFastEpoch;
+        out.audioLayer = pl->m_audioEffectsLayer;
+        out.player1 = pl->m_player1;
+        out.player2 = pl->m_player2;
+        const auto& gs = pl->m_gameState;
+        out.levelTime = gs.m_levelTime;
+        out.totalTime = gs.m_totalTime;
+        out.cameraX = gs.m_cameraPosition.x;
+        out.cameraY = gs.m_cameraPosition.y;
+        out.cameraZoom = gs.m_cameraZoom;
+        out.levelFlip = gs.m_levelFlipProgress;
+        out.timeWarp = gs.m_timeWarp;
+        out.shakeEnabled = gs.m_cameraShakeEnabled;
+        out.flipAnim = gs.m_isFlipping;
+        out.isFlipped = gs.m_isFlipped;
+        out.dual = gs.m_isDualMode;
+        out.skipAudioStep = pl->m_skipAudioStep;
+        if (pl->m_audioEffectsLayer) {
+            out.audioScale = pl->m_audioEffectsLayer->m_audioScale;
+        }
+        if (pl->m_skipAudioStep) {
+            auto* audio = FMODAudioEngine::sharedEngine();
+            out.metering = audio ? audio->getMeteringValue() : 0.0f;
+        }
+        const auto win = cocos2d::CCDirector::sharedDirector()->getWinSize();
+        out.winW = win.width;
+        out.winH = win.height;
+        if (pl->m_isPaused || !pl->m_started || pl->m_playerDied ||
+            pl->m_hasCompletedLevel || pl->m_levelEndAnimationStarted) {
+            return false;
+        }
+        return true;
+    }
+
+    static bool visFastSame(const VisFastInputs& a, const VisFastInputs& b) {
+        return a.layer == b.layer && a.audioLayer == b.audioLayer &&
+               a.player1 == b.player1 && a.player2 == b.player2 &&
+               a.epoch == b.epoch && a.levelTime == b.levelTime &&
+               a.totalTime == b.totalTime && a.cameraX == b.cameraX &&
+               a.cameraY == b.cameraY && a.cameraZoom == b.cameraZoom &&
+               a.levelFlip == b.levelFlip && a.timeWarp == b.timeWarp &&
+               a.audioScale == b.audioScale && a.metering == b.metering &&
+               a.winW == b.winW &&
+               a.winH == b.winH && a.shakeEnabled == b.shakeEnabled &&
+               a.flipAnim == b.flipAnim && a.isFlipped == b.isFlipped &&
+               a.dual == b.dual && a.skipAudioStep == b.skipAudioStep;
+    }
+
+    static bool visFastCanSkipZeroPass(PlayLayer* pl) {
+        if (!g_visFastHave) return false;
+        VisFastInputs cur{};
+        if (!captureVisFast(pl, cur)) return false;
+        return visFastSame(cur, g_visFastLast);
+    }
+
+    static void visFastRecordPass(PlayLayer* pl) {
+        VisFastInputs cur{};
+        if (captureVisFast(pl, cur)) {
+            g_visFastLast = cur;
+            g_visFastHave = true;
+        } else {
+            g_visFastHave = false;
+        }
+    }
+
     static void applyCustomTickPlan(GJBaseGameLayer* layer, double* extraDelta, float dt, ReplayEngine* engine);
 
     static bool skcDeterministicGrid() {
@@ -676,11 +780,55 @@ static float g_skippedVisDt = 0.0f;
                         share = static_cast<float>(hits) /
                                 static_cast<float>(engine.lockLearnsWindow.size());
                     }
-                    const bool clean = p25 > 0.0f && share >= 0.8f;
+                    bool clean = p25 > 0.0f && share >= 0.8f;
+                    double cadence = static_cast<double>(p25);
+                    float clusterShare = 0.0f;
+                    if (!clean && p25 > 0.0f && p75 > 0.0f &&
+                        p75 <= p25 * 1.25f) {
+                        const size_t n = learnSorted.size();
+                        const size_t lo = (n - 1) / 4;
+                        const size_t hi = n - 1 - lo;
+                        double sum = 0.0;
+                        size_t cnt = 0;
+                        for (size_t i = lo; i <= hi; ++i) {
+                            sum += static_cast<double>(learnSorted[i]);
+                            ++cnt;
+                        }
+                        if (cnt > 0 && sum > 0.0) {
+                            cadence = sum / static_cast<double>(cnt);
+                            size_t hits = 0;
+                            for (float dt : learnSorted) {
+                                if (std::abs(static_cast<double>(dt) - cadence) <=
+                                    0.15 * cadence) {
+                                    ++hits;
+                                }
+                            }
+                            clusterShare = static_cast<float>(hits) /
+                                static_cast<float>(n);
+                            const double interval = static_cast<double>(
+                                cocos2d::CCDirector::sharedDirector()->getAnimationInterval());
+                            const bool nominalSane = interval >= 0.002 && interval <= 0.1;
+                            const bool cadenceNearNominal =
+                                nominalSane && cadence <= interval * 2.0 && cadence >= interval * 0.5;
+                            const bool nominalInsane = !nominalSane;
+                            if (clusterShare >= 0.70f && (nominalInsane || cadenceNearNominal)) {
+                                clean = true;
+                            }
+                        }
+                    }
                     const int snapped =
-                        std::max(1, static_cast<int>(std::lround(
-                            static_cast<float>(1.0) / p25)));
+                        std::max(1, static_cast<int>(std::lround(1.0 / cadence)));
                     if (!clean) {
+                        static int rejectLogs = 0;
+                        if (rejectLogs < 5) {
+                            ++rejectLogs;
+                            skkbot2::log::info(
+                                "[SKC] cadence window rejected: p25={:.3f}ms "
+                                "p75={:.3f}ms share2%={:.0f}% - refill",
+                                static_cast<double>(p25) * 1000.0,
+                                static_cast<double>(p75) * 1000.0,
+                                static_cast<double>(share) * 100.0);
+                        }
                         engine.lockLearnsWindow.clear();
                     }
                     else if (engine.lockAnchorFps == 0) {
@@ -689,11 +837,12 @@ static float g_skippedVisDt = 0.0f;
                             1.0f / static_cast<float>(snapped);
                         skkbot2::log::info(
                             "[SKC] cadence learned: {:.3f}ms ({} fps, {:.0f}% "
-                            "of the window inside the cluster) - the "
+                            "of the window inside the cluster, {}) - the "
                             "deterministic grid substitutes this, not the "
                             "nominal interval",
                             engine.lockLearnedInterval * 1000.0f, snapped,
-                            share * 100.0f);
+                            (clusterShare > 0.0f ? clusterShare : share) * 100.0f,
+                            clusterShare > 0.0f ? "IQR-tolerant" : "tight");
                         engine.lockLearnsWindow.clear();
                     } else if (std::abs(snapped - engine.lockAnchorFps) <=
                                std::max(1, engine.lockAnchorFps / 100)) {
@@ -750,7 +899,7 @@ static float g_skippedVisDt = 0.0f;
                     promisedInterval =
                         static_cast<double>(engine.lockLearnedInterval);
                 } else {
-                    promisedInterval = interval;
+                    promisedInterval = 0.0;
                 }
             }
             if (promisedInterval > 0.0) {
@@ -1035,7 +1184,7 @@ static float g_skippedVisDt = 0.0f;
         }
         const double lockPromise = engine->lockLearnedInterval > 0.0f
             ? static_cast<double>(engine->lockLearnedInterval)
-            : lockInterval;
+            : static_cast<double>(frameDt);
         double promisedFrame = static_cast<double>(frameDt);
         if (lockLocked && lockInterval > 0.0) {
             if (!realTimeActive && skkbot2::fps::macroHolds() &&
@@ -1217,7 +1366,7 @@ static float g_skippedVisDt = 0.0f;
                     "fed={:.3f} drives={} rewrites={}] "
                     "phantom[n={} dtSum={:.3f}s] "
                     "feed[sum={:.3f}s n={}] want={:.3f}s freezeDrop={:.3f}s "
-                    "vanillaExits={} skcFrac={:.2f}",
+                    "vanillaExits={} skcFrac={:.2f} visFast[zero={} skip={}]",
                     wall, engine->sessionSampleDtSum,
                     wall > 0.0 ? engine->sessionSampleDtSum / wall * 100.0 : 0.0,
                     static_cast<long long>(engine->sessionPlanCount),
@@ -1267,7 +1416,9 @@ static float g_skippedVisDt = 0.0f;
                     engine->sampleWantSum,
                     engine->sampleFreezeDropped,
                     engine->sampleVanillaExits,
-                    engine->lockOffCadenceFraction);
+                    engine->lockOffCadenceFraction,
+                    static_cast<long long>(g_visFastZeroCalls),
+                    static_cast<long long>(g_visFastSkipped));
                 engine->sessionSampleWallStart = wallNow;
                 engine->sessionSampleLastLevelTime = levelNow;
                 engine->sessionSampleStepsWindow = 0;
@@ -1314,7 +1465,9 @@ static float g_skippedVisDt = 0.0f;
             g_lastPlanStepsServed = 0;
             g_lastPlanSimDelta = 0.0;
             setExpectedTicks(0);
+            g_allowZeroVisSkip = true;
             layer->updateVisibility(0.0f);
+            g_allowZeroVisSkip = false;
             batProbe(layer, 0, 0.0, planLevelBefore, engine);
             return;
         }
@@ -1488,6 +1641,8 @@ void resetSimulationTimingState() {
     g_extraDelta = 0.0;
     g_skipLayerPhysicsOnce = false;
     g_zeroVisibilityDtOnce = false;
+    g_allowZeroVisSkip = false;
+    visFastTouch();
     g_inBatchPhysicsUpdate = false;
     g_lastPlanWasFrozen = false;
     g_lastPlanStepsServed = 0;
@@ -1508,6 +1663,8 @@ void dropCarry() {
     g_extraDelta = 0.0;
     g_skipLayerPhysicsOnce = false;
     g_zeroVisibilityDtOnce = false;
+    g_allowZeroVisSkip = false;
+    visFastTouch();
     g_inBatchPhysicsUpdate = false;
     g_lastPlanWasFrozen = false;
     g_lastPlanStepsServed = 0;
@@ -1544,6 +1701,14 @@ class $modify(TickControlPlayLayer, PlayLayer) {
 
     void updateVisibility(float dt) {
         auto& ren = skkbot2::render::Renderer::get();
+        if ((g_allowZeroVisSkip || g_zeroVisibilityDtOnce) && dt == 0.0f) {
+            ++g_visFastZeroCalls;
+            if (visFastCanSkipZeroPass(this)) {
+                ++g_visFastSkipped;
+                return;
+            }
+        }
+        visFastRecordPass(this);
         if (g_zeroVisibilityDtOnce) {
             m_fields->pulseFixAccum = 0.0;
             if (ren.isRecording()) {

@@ -10,6 +10,7 @@
 #include "core/autosave_recorder.hpp"
 #include "core/frame_stepper.hpp"
 #include "core/paths.hpp"
+#include "hacks/frame_align.hpp"
 #include "hacks/music_speed.hpp"
 #include "hacks/visual_assists.hpp"
 #include "logger/logger.hpp"
@@ -2682,28 +2683,32 @@ float drawSettingsPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         engine->syncAccuracyFromGame();
     }
 
-    const float rowsH = (rowH + pillGap) * 3.0f + rowH;
+    const float rowsH = (rowH + pillGap) * 4.0f + rowH;
     const float seen = openT * rowsH;
     if (openT <= 0.001f || seen <= 0.001f) return 27.0f * k + kSectionGap * k;
+
 
     {
         draw->PushClipRect(ImVec2(gridTL.x - 16.0f * k, y0 - 16.0f * k),
                            ImVec2(gridTL.x + width + 16.0f * k, y0 + seen + 16.0f * k), true);
-        static const char* const acIds[4] = {
-            "##acc_hl_mode", "##acc_hl_cos", "##acc_hl_21_physics", "##acc_hl_safe",
+        static const char* const acIds[5] = {
+            "##acc_hl_mode", "##acc_hl_cos", "##acc_hl_frame_align_patch",
+            "##acc_hl_21_physics", "##acc_hl_safe",
         };
-        float tops[4], ho[4], av[4];
-        for (int i = 0; i < 4; ++i) {
+        const bool faPatchOn = skkbot2::framealign::patchCubeSnapEnabled();
+        float tops[5], ho[5], av[5];
+        for (int i = 0; i < 5; ++i) {
             const float ry = y0 + static_cast<float>(i) * (rowH + pillGap);
             tops[i] = ry;
             bool act = false;
             if (i == 1) act = engine->cosEnabled && !(skcSelected || skkSelected);
-            if (i == 2) act = engine->physics21;
-            if (i == 3) act = engine->safeMode;
+            if (i == 2) act = faPatchOn;
+            if (i == 3) act = engine->physics21;
+            if (i == 4) act = engine->safeMode;
             ho[i] = rowChannels(acIds[i], act, gridTL.x, gridTL.x + width, ry, k,
                                 av[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 4,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 5,
                      true, true);
         draw->PopClipRect();
     }
@@ -2714,6 +2719,7 @@ float drawSettingsPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
     const bool row2L = seen >= (rowH + pillGap + rowH) * 0.85f;
     const bool row3L = seen >= ((rowH + pillGap) * 2.0f + rowH) * 0.85f;
     const bool row4L = seen >= ((rowH + pillGap) * 3.0f + rowH) * 0.85f;
+    const bool row5L = seen >= ((rowH + pillGap) * 4.0f + rowH) * 0.85f;
 
     {
         const float labelSize = pxSize(9.0f * kt);
@@ -2773,6 +2779,23 @@ float drawSettingsPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
         y += rowH + pillGap;
     }
 
+    const bool faPatchOn = skkbot2::framealign::patchCubeSnapEnabled();
+    {
+        const ImVec2 tPos(gridTL.x, y + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Frame Align Patch",
+                         faPatchOn ? theme::rgbText(255, 170, 170) : capOff,
+                         faPatchOn ? theme::rgbText(255, 210, 210) : capOff);
+        ImVec2 tog(gridTL.x + width - toggleW, y + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##set_acc_frame_align_patch", tog, faPatchOn, true, row3L)) {
+            Mod::get()->setSavedValue("gui_frame_align_patch", !faPatchOn);
+            skkbot2::framealign::setPatchCubeSnapEnabled(!faPatchOn);
+            skkbot2::Logger::get().warn(
+                "skkBot2: EXPERIMENTAL Frame Align Patch -> {} (changes physics, may desync macros)",
+                !faPatchOn ? "on" : "off");
+        }
+        y += rowH + pillGap;
+    }
+
     const bool p21On = engine->physics21;
     {
         const ImVec2 tPos(gridTL.x, y + (rowH - textH) * 0.5f);
@@ -2780,7 +2803,7 @@ float drawSettingsPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
                          p21On ? theme::rgbText(222, 228, 242) : capOff,
                          p21On ? theme::rgbText(240, 245, 255) : capOff);
         ImVec2 tog(gridTL.x + width - toggleW, y + (rowH - toggleH) * 0.5f);
-        if (toggleAt("##set_acc_21_physics", tog, p21On, true, row3L)) {
+        if (toggleAt("##set_acc_21_physics", tog, p21On, true, row4L)) {
             engine->physics21 = !engine->physics21;
             Mod::get()->setSavedValue("gui_21_physics", engine->physics21);
             skkbot2::Logger::get().info("skkBot2: 2.1 Physics -> {}",
@@ -2795,7 +2818,7 @@ float drawSettingsPage(ImDrawList* draw, ImVec2 gridTL, float width, float top,
                          ImVec2(gridTL.x, y + (rowH - textH) * 0.5f), "Safe Mode",
                          engine->safeMode ? theme::rgbText(222, 228, 242) : capOff,
                          engine->safeMode ? theme::rgbText(240, 245, 255) : capOff);
-        if (toggleAt("##set_safe_mode", smTog, engine->safeMode, true, row4L)) {
+        if (toggleAt("##set_safe_mode", smTog, engine->safeMode, true, row5L)) {
             engine->safeMode = !engine->safeMode;
             Mod::get()->setSavedValue("gui_safe_mode", engine->safeMode);
             skkbot2::Logger::get().info(
@@ -3745,9 +3768,10 @@ float drawLoggingSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
                            : ImGui::GetFontSize();
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
-    const float baseH = rowH * 4.0f + 40.0f * k;
+    const float baseH = rowH * 5.0f + 50.0f * k;
     const float extraH = rowH * 2.0f + 10.0f * k;
     const bool fileOn = logger.isFileLogging();
+    const bool faLogsOn = Mod::get()->getSavedValue<bool>("gui_frame_align_logs", false);
     const float rowsT = anim01(ImGui::GetID("##beta_log_rows"),
                                fileOn ? 1.0f : 0.0f, 11.0f);
     const float seen = openT * (baseH + rowsT * extraH);
@@ -3756,18 +3780,19 @@ float drawLoggingSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
     {
         draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
                            ImVec2(gridTL.x + width + 12.0f * k, y + seen + 12.0f * k), true);
-        static const char* const lgIds[4] = {
+        static const char* const lgIds[5] = {
             "##lg_hl_file", "##lg_hl_trace", "##lg_hl_ph", "##lg_hl_prof",
+            "##lg_hl_fa_logs",
         };
-        float tops[4], ho[4], av[4];
-        for (int i = 0; i < 4; ++i) {
+        float tops[5], ho[5], av[5];
+        for (int i = 0; i < 5; ++i) {
             const float ry = y + static_cast<float>(i) * (rowH + 10.0f * k);
             tops[i] = ry;
-            const bool act = (i == 0 && fileOn);
+            const bool act = (i == 0 && fileOn) || (i == 4 && faLogsOn);
             ho[i] = rowChannels(lgIds[i], act, gridTL.x, gridTL.x + width, ry, k,
                                 av[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 4,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 5,
                      true, true);
         draw->PopClipRect();
     }
@@ -3776,8 +3801,9 @@ float drawLoggingSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
     const bool row1L = seen >= rowH * 0.85f;
     const bool rowPH = seen >= (rowH * 3.0f + 30.0f * k) * 0.85f;
     const bool rowProf = seen >= (rowH * 4.0f + 40.0f * k) * 0.85f;
-    const bool row2L = seen >= (rowH * 5.0f + 50.0f * k) * 0.85f;
-    const bool row3L = seen >= (rowH * 6.0f + 50.0f * k) * 0.85f;
+    const bool rowFaLogs = seen >= (rowH * 5.0f + 50.0f * k) * 0.85f;
+    const bool row2L = seen >= (rowH * 6.0f + 60.0f * k) * 0.85f;
+    const bool row3L = seen >= (rowH * 7.0f + 60.0f * k) * 0.85f;
 
     float yy = y;
     {
@@ -3840,6 +3866,21 @@ float drawLoggingSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
             skkbot2::Logger::get().info(
                 "skkBot2: step profiler -> {} (applies at the next session start)",
                 !spOn ? "on" : "off");
+        }
+        yy += rowH + 10.0f * k;
+    }
+
+    {
+        const ImVec2 tPos(gridTL.x, yy + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Frame Align Logs",
+                         faLogsOn ? theme::rgbText(222, 228, 242) : capOff,
+                         faLogsOn ? theme::rgbText(240, 245, 255) : capOff);
+        ImVec2 tog(gridTL.x + width - toggleW, yy + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##set_fa_logs", tog, faLogsOn, true, rowFaLogs)) {
+            Mod::get()->setSavedValue("gui_frame_align_logs", !faLogsOn);
+            skkbot2::framealign::setLogsEnabled(!faLogsOn);
+            skkbot2::Logger::get().info("skkBot2: frame-align logs -> {}",
+                                        !faLogsOn ? "on" : "off");
         }
         yy += rowH + 10.0f * k;
     }

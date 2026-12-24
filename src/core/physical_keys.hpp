@@ -7,7 +7,7 @@
 #include <Geode/binding/GameManager.hpp>
 #include <Geode/binding/LevelSettingsObject.hpp>
 
-inline bool isPhysicalKeyHeld(int button, bool isP2, bool twoPlayer, bool platformer, bool dual) {
+inline bool isPhysicalKeyHeld(int button, bool isP2, bool twoPlayer, bool platformer, bool dual, bool includeMouse = true) {
 #ifdef GEODE_IS_WINDOWS
     if (isP2 && !dual) {
         return false;
@@ -15,7 +15,7 @@ inline bool isPhysicalKeyHeld(int button, bool isP2, bool twoPlayer, bool platfo
     auto down = [](int vk) -> bool {
         return (GetAsyncKeyState(vk) & 0x8000) != 0;
     };
-    const bool mouse = down(VK_LBUTTON);
+    const bool mouse = includeMouse && down(VK_LBUTTON);
     const bool space = down(VK_SPACE);
     const bool keyW = down('W');
     const bool up = down(VK_UP);
@@ -91,9 +91,9 @@ inline PhysicalHoldMode currentPhysicalHoldMode(GJBaseGameLayer* layer) {
     };
 }
 
-inline bool physicalHoldActive(PhysicalHoldMode const& mode, int button, bool isP2, bool blocked) {
+inline bool physicalHoldActive(PhysicalHoldMode const& mode, int button, bool isP2, bool blocked, bool includeMouse = true) {
     if (blocked) {
         return false;
     }
-    return isPhysicalKeyHeld(button, isP2, mode.twoPlayer, mode.platformer, mode.dual);
+    return isPhysicalKeyHeld(button, isP2, mode.twoPlayer, mode.platformer, mode.dual, includeMouse);
 }
