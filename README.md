@@ -31,8 +31,10 @@ renderer using bundled FFmpeg — no extra downloads needed.
   range coding with LZ phrase prediction, stores the attempt seed for bit-exact
   RNG, supports playback from mid-level (Recording & Playback)
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
-  **CUDA Zero-Copy Direct Interop** (async GPU event sync -> NVENC transfer), **Fast Render mode**
-  (xdNako-style present skip, uncapped FPS), optional **Shader Scale** (0.25x–1.00x), improved NVENC throughput, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
+  **D3D11 Zero-Copy (`WGL_NV_DX_interop2 -> HLSL NV12 -> NVENC`)** with **CUDA Zero-Copy** fallback, **Fast Render mode**
+  (xdNako-style present skip, uncapped FPS), optional **Shader Scale** (0.25x–1.00x),
+  **ReShade post-processing** (live & render, grouped effects, **SMAA High/Ultra**, **20 presets**, **Exclude Player**),
+  improved NVENC throughput, async logging, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
   the codec list shows every video encoder available in the build (NVENC, AMF, QSV, libx264,
   libx265, AV1, VP9/VP8, MPEG-4, ProRes, MJPEG, ...); resolution presets (720p–8K),
   1–240 FPS, bitrate 5–300 Mbps, fade in/out (video + audio), speedhack during render,
@@ -132,11 +134,22 @@ compatibility):
 - **[Silicate](https://geode-sdk.org/mods/peony.silicate)** — recording & rendering techniques (FBO capture, audio pumping)
 - **[ToastyReplay](https://toastyreplay.xyz/#pricing)** / **[ToastyReplay Lite](https://geode-sdk.org/mods/toastexgd.toastyreplay-lite)** — replay format compatibility
 - **[Vbot](https://github.com/Vbot-Macro/Vbot)** — TPS bypass approach, step patching, frame-window tooling
+- **xdNako** — Fast Render present-skip ideas
 - **[Xenon](https://xenon.baleszka.dev/)** — CBF handling, NOP patches, queue sanitization practices
 - **[XeniaHack](https://github.com/noxoraid/XeniaHack/tree/testdriver/setup-tests)** — half-tick macro support insights
 
+**Shaders & post-processing:**
+- **BetterVisuals** by ItMe12s — ping-pong GLSL post-processing pipeline, `GlStateGuard`, live visit hooks, FXAA, CAS, and MIT-licensed SMAA 1x High/Ultra port
+- **RickGDPS-menu-mod** by ItzApril28 — extended procedural GLSL shaders and effect preset concepts (color grading, lighting, atmosphere, film & retro)
+- **[ReShade](https://github.com/crosire/reshade)** & **[reshade-shaders](https://github.com/crosire/reshade-shaders)** by crosire — post-processing architecture, preset concepts, and `Cartoon.fx` edge-outline reference
+- **[Anagrama / reshade-shaders](https://github.com/nullfrctl/reshade-shaders)** by nullfrctl — Dual Kawase bloom (`Hyperblur`) inspiration
+- **[libretro/glsl-shaders](https://github.com/libretro/glsl-shaders)** — CRT (`crt-easymode-halation`) phosphor mask and scanline reference
+- **[shadertoy](https://github.com/reindernijhoff/shadertoy)** by Reinder Nijhoff — compact Matrix digital rain inspiration
+
 **Research & reverse-engineering projects:**
 - **[GD-2.2081-Decompiled](https://github.com/iArtie/GD-2.2081-Decompiled)** — full readable decompilation of Geometry Dash 2.2081
+- **GD-Decompiled** — Geometry Dash 2.11 C++ decompilation reference (`PlayerObject`, `GJBaseGameLayer`, `OBB2D`)
+- **OpenDash** / **open-dash** — frame timing and Geometry Dash reimplementation references
 - **[open-source-gd-project](https://github.com/StarryDawn72/open-source-gd-project)** — verified reconstructions of GD functions and bindings
 
 ## License

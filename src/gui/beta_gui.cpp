@@ -15,6 +15,7 @@
 #include "hacks/visual_assists.hpp"
 #include "logger/logger.hpp"
 #include "render/renderer.hpp"
+#include "render/reshade.hpp"
 #include "render/ffdownloader.hpp"
 
 #include <Geode/Geode.hpp>
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 #include <deque>
 #include <cstdio>
@@ -46,6 +48,19 @@ constexpr float kSectionGap = 10.0f;
 namespace {
 
 using namespace skkbot2::gui::beta_widgets;
+
+static void drawCenteredQuestion(ImDrawList* draw, ImVec2 c, ImU32 col) {
+    ImFont* f = ImGui::GetFont();
+    const float sz = ImGui::GetFontSize();
+    if (!f) return;
+    ImFontBaked* baked = f->GetFontBaked(sz);
+    ImFontGlyph* g = baked ? baked->FindGlyph('?') : nullptr;
+    if (!g) return;
+    const float sc = sz / baked->Size;
+    const float inkCx = (g->X0 + g->X1) * 0.5f * sc;
+    const float inkCy = (g->Y0 + g->Y1) * 0.5f * sc;
+    draw->AddText(ImVec2(c.x - inkCx + 0.5f, c.y - inkCy + 0.5f), col, "?");
+}
 
 enum class Tab { Record, Assist, Render, Settings };
 constexpr const char* kTabNames[] = {"RECORD", "ASSIST", "RENDER", "SETTINGS"};
@@ -72,6 +87,8 @@ struct State {
     bool recordOpen = true;
     bool renderOpen = true;
     bool audioOpen = true;
+    bool renderReshadeScreen = false;
+    bool reshadeOpen = true;
     bool macroBotOpen = true;
     bool settingsOpen = true;
     bool speedOpen = true;
@@ -564,7 +581,8 @@ bool sectionHeading(ImDrawList* draw, ImVec2 origin, float width, float y,
     ImGui::SetCursorScreenPos(hitMin);
     const std::string btnId = std::string("##beta_section_head_") + idStr;
     ImGui::InvisibleButton(btnId.c_str(), ImVec2(width, hitH));
-    const bool clicked = visibleInClip && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    const bool clicked = visibleInClip && !dropdownClickConsumedThisFrame() &&
+                         ImGui::IsItemClicked(ImGuiMouseButton_Left);
     if (clicked) dropdownOpenId() = 0;
     const bool hovered = visibleInClip && ImGui::IsItemHovered();
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -721,6 +739,17 @@ void drawFolderGlyph(ImDrawList* draw, ImVec2 c, float k, ImU32 col) {
                   col, 1.8f * k);
     draw->AddLine(ImVec2(c.x - 6.0f * k, c.y - 1.0f * k), ImVec2(c.x + 6.0f * k, c.y - 1.0f * k),
                   col, 1.3f);
+}
+
+void drawSlidersGlyph(ImDrawList* draw, ImVec2 c, float k, ImU32 col) {
+    const float x0 = c.x - 6.5f * k;
+    const float x1 = c.x + 6.5f * k;
+    const float ys[3] = {c.y - 4.5f * k, c.y, c.y + 4.5f * k};
+    const float knobs[3] = {c.x + 2.5f * k, c.x - 3.0f * k, c.x + 4.0f * k};
+    for (int i = 0; i < 3; ++i) {
+        draw->AddLine(ImVec2(x0, ys[i]), ImVec2(x1, ys[i]), col, 1.4f);
+        draw->AddCircleFilled(ImVec2(knobs[i], ys[i]), 2.2f * k, col, 16);
+    }
 }
 
 void drawClearGlyph(ImDrawList* draw, ImVec2 c, float k, ImU32 col) {
@@ -3492,10 +3521,9 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             ImGui::InvisibleButton("##bg_help", ImVec2(qSize, qSize));
             const bool hov = row10L && ImGui::IsItemHovered();
             const ImU32 qCol = hov ? theme::rgbText(235, 242, 255) : theme::rgbText(150, 164, 188);
-            draw->AddCircle(ImVec2((qMin.x + qMax.x) * 0.5f, (qMin.y + qMax.y) * 0.5f), qSize * 0.5f, qCol, 0, 1.2f);
-            const char* q = "?";
-            const ImVec2 qsz = ImGui::CalcTextSize(q);
-            draw->AddText(ImVec2((qMin.x + qMax.x - qsz.x) * 0.5f, (qMin.y + qMax.y - qsz.y) * 0.5f - 1.0f * k), qCol, q);
+            const ImVec2 qc((qMin.x + qMax.x) * 0.5f, (qMin.y + qMax.y) * 0.5f);
+            draw->AddCircle(qc, qSize * 0.5f, qCol, 0, 1.2f);
+            drawCenteredQuestion(draw, qc, qCol);
             if (hov) {
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.f * k, 16.f * k));
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.f * k);
@@ -4744,13 +4772,14 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
 
     const float sideSize = btnH;
     const float sideGap = 8.0f * k;
-    const ImVec2 size(width - sideSize - sideGap, btnH);
+    const ImVec2 mainPos(pos.x + sideSize + sideGap, pos.y);
+    const ImVec2 size(width - 2.0f * (sideSize + sideGap), btnH);
     if (recording) {
         const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 2.4f);
-        drawSoftHalo(draw, pos, add(pos, size), btnH * 0.5f, theme::Record,
+        drawSoftHalo(draw, mainPos, add(mainPos, size), btnH * 0.5f, theme::Record,
                      0.5f + 0.4f * pulse, k);
     }
-    const bool fired = buttonPrimary("##beta_render_action", pos, size, label,
+    const bool fired = buttonPrimary("##beta_render_action", mainPos, size, label,
                                      nullptr, enabled, fill, onFill);
     if (fired) {
         if (recording) {
@@ -4776,6 +4805,36 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
         } else {
             skkbot2::gui::startRender();
         }
+    }
+
+    {
+        const ImVec2 sidePos(pos.x, pos.y);
+        const ImVec2 sideEnd = add(sidePos, ImVec2(sideSize, sideSize));
+
+        ImGui::SetCursorScreenPos(sidePos);
+        ImGui::InvisibleButton("##beta_open_reshade_sq", ImVec2(sideSize, sideSize));
+        const bool sideHover = ImGui::IsItemHovered();
+        if (sideHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left] &&
+            ImGui::IsMouseHoveringRect(sidePos, sideEnd) &&
+            !dropdownClickConsumedThisFrame()) {
+            state().renderReshadeScreen = true;
+            state().bodyScroll = 0.0f;
+            state().reshadeOpen = true;
+        }
+
+        const float wash = anim01(ImGui::GetID("##beta_open_reshade_sq") ^ 0x5253,
+                                  sideHover ? 1.0f : 0.0f, 14.0f);
+        draw->AddRectFilled(sidePos, sideEnd,
+                            mixColor(theme::rgb(42, 56, 82, 210),
+                                     theme::rgb(62, 80, 110, 225), wash),
+                            28.0f * k);
+        draw->AddRect(sidePos, sideEnd,
+                      mixColor(theme::rgb(96, 128, 190), theme::rgb(146, 178, 240), wash),
+                      28.0f * k, 0, 1.0f);
+        drawSlidersGlyph(draw, ImVec2(sidePos.x + sideSize * 0.5f,
+                                      sidePos.y + sideSize * 0.5f), k,
+                         sideHover ? theme::rgbText(226, 232, 244) : theme::rgb(185, 195, 215));
     }
 
     {
@@ -4813,7 +4872,7 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
 
     const bool pressInRect = enabled
         && ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left]
-        && ImGui::IsMouseHoveringRect(pos, add(pos, size))
+        && ImGui::IsMouseHoveringRect(mainPos, add(mainPos, size))
         && !dropdownClickConsumedThisFrame();
     if (pressInRect) {
         state().actionBtnClick = true;
@@ -4840,6 +4899,634 @@ void drawRenderAction(ImDrawList* draw, ImVec2 pos, float width, float k) {
     }
 }
 
+static const char* reshadeFxDesc(skkbot2::render::reshade::Fx fx) {
+    using skkbot2::render::reshade::Fx;
+    switch (fx) {
+        case Fx::Cas: return "Contrast Adaptive Sharpening: sharpens details without over-boosting noise or halos.";
+        case Fx::Bloom: return "Soft glow around bright areas (half-res prefilter, blur, composite).";
+        case Fx::ColorGrade: return "Color grading: LUT preset plus manual brightness, contrast, saturation and temperature.";
+        case Fx::Vignette: return "Darkens the edges and corners of the frame.";
+        case Fx::FilmGrain: return "Film grain: animated noise overlay.";
+        case Fx::ChromaticAberration: return "Splits RGB channels toward the edges (chromatic aberration).";
+        case Fx::Grayscale: return "Black and white image.";
+        case Fx::Pixelate: return "Pixelates the image into blocks.";
+        case Fx::Invert: return "Inverts all colors.";
+        case Fx::Flip: return "Flips the image vertically.";
+        case Fx::Dithering: return "Ordered dithering: turns gradients into dot patterns.";
+        case Fx::Vhs: return "VHS look: tape noise, scan bands and color bleed.";
+        case Fx::Crt: return "CRT screen look: scanlines, phosphor mask and curvature.";
+        case Fx::Sepia: return "Sepia tone: warm brown monochrome tint.";
+        case Fx::Posterize: return "Posterize: limits the number of color levels.";
+        case Fx::Halftone: return "Halftone: printing-style dot pattern.";
+        case Fx::Neon: return "Neon edge glow with animated pulse.";
+        case Fx::GodRays: return "Volumetric light rays shining across the frame.";
+        case Fx::LensFlare: return "Camera lens flares and light streaks.";
+        case Fx::Aurora: return "Animated ambient aurora glow in the sky.";
+        case Fx::Sunset: return "Warm sunset color wash.";
+        case Fx::FakeHdr: return "Pseudo HDR: extra contrast and glow.";
+        case Fx::Butter: return "Butter camera: soft melting wobble of the camera.";
+        case Fx::Raindrop: return "Raindrops on glass refracting the image.";
+        case Fx::Fog: return "Animated fog/haze overlay.";
+        case Fx::DustFilm: return "Old-film dust, scratches and flicker.";
+        case Fx::Polaroid: return "Instant-photo look with a light border/fade.";
+        case Fx::Wobble: return "Camera wobble: gentle periodic shake.";
+        case Fx::MotionBlur: return "Directional motion blur trail.";
+        case Fx::RadialBlur: return "Radial zoom blur from the center.";
+        case Fx::DepthFocus: return "Depth-of-field style focus blur.";
+        case Fx::Parallax: return "Subtle parallax layer shift over time.";
+        case Fx::Ascii: return "Renders the image with procedural ASCII-like glyphs.";
+        case Fx::SplitScreen: return "Splits the frame into repeated copies with a divider border.";
+        case Fx::CinematicLut: return "Cinematic color-grade look.";
+        case Fx::Halation: return "Warm red-orange film glow around bright highlights.";
+        case Fx::AnamorphicStreak: return "Horizontal stretched anamorphic flare on bright orbs and portals.";
+        case Fx::Caustics: return "Animated underwater light caustic web.";
+        case Fx::SpeedLines: return "Subtle radial manga/action speed lines along the screen edges.";
+        case Fx::MatrixRain: return "Falling green digital rain glyphs modulated by scene brightness.";
+        case Fx::Cartoon: return "Sobel ink edge outlines with subtle cel-shading (Cartoon.fx style).";
+        default: return "";
+    }
+}
+
+static const char* reshadeFxShortDesc(skkbot2::render::reshade::Fx fx) {
+    using skkbot2::render::reshade::Fx;
+    switch (fx) {
+        case Fx::Grayscale: return "black and white";
+        case Fx::Invert: return "inverted colors";
+        case Fx::Flip: return "vertical flip";
+        case Fx::Sepia: return "warm sepia tint";
+        case Fx::Posterize: return "limited color levels";
+        case Fx::Halftone: return "dot pattern";
+        case Fx::Neon: return "pulsing neon edges";
+        case Fx::Ascii: return "procedural glyphs";
+        case Fx::Vhs: return "VHS tape noise";
+        case Fx::Crt: return "CRT scanlines and mask";
+        case Fx::Dithering: return "ordered dithering";
+        case Fx::Pixelate: return "pixel blocks";
+        case Fx::MotionBlur: return "motion trail blur";
+        case Fx::RadialBlur: return "radial zoom blur";
+        case Fx::DepthFocus: return "depth-of-field blur";
+        case Fx::Parallax: return "parallax shift";
+        case Fx::ChromaticAberration: return "RGB channel split";
+        case Fx::Wobble: return "camera shake";
+        case Fx::Butter: return "soft melting wobble";
+        case Fx::Raindrop: return "raindrop glass";
+        case Fx::Fog: return "animated fog";
+        case Fx::FilmGrain: return "film grain noise";
+        case Fx::DustFilm: return "dust and scratches";
+        case Fx::Polaroid: return "instant-photo look";
+        case Fx::CinematicLut: return "cinematic color grade";
+        case Fx::GodRays: return "light rays";
+        case Fx::LensFlare: return "lens streaks";
+        case Fx::Aurora: return "ambient aurora";
+        case Fx::Sunset: return "warm sunset";
+        case Fx::FakeHdr: return "pseudo HDR";
+        case Fx::Halation: return "film highlight halo";
+        case Fx::AnamorphicStreak: return "horizontal light streak";
+        case Fx::Caustics: return "underwater caustics";
+        case Fx::SpeedLines: return "edge speed lines";
+        case Fx::MatrixRain: return "matrix digital rain";
+        case Fx::Cartoon: return "ink outlines + cel";
+        default: return "";
+    }
+}
+
+static const char* reshadeGroupDesc(skkbot2::render::reshade::Group g) {
+    using skkbot2::render::reshade::Group;
+    switch (g) {
+        case Group::Stylize: return "Pick ONE stylized look: Grayscale, Invert, Flip, Sepia, Posterize, Halftone, Neon, ASCII, Butter, Speed Lines, Matrix Rain or Cartoon.";
+        case Group::Retro: return "Pick ONE retro look: VHS, CRT, Dithering or Pixelate.";
+        case Group::Blur: return "Pick ONE blur look: Motion Blur, Radial Blur or Depth Focus.";
+        case Group::Distort: return "Pick ONE lens distortion: Chromatic Aberration, Camera Wobble, Raindrop Glass or Parallax.";
+        case Group::Film: return "Pick ONE film look: Film Grain, Dust Film or Film Polaroid.";
+        case Group::Light: return "Pick ONE light effect: God Rays, Lens Flare, Ambient Aurora, Sunset or Caustics.";
+        default: return "";
+    }
+}
+
+static const char* reshadeParamDesc(skkbot2::render::reshade::Fx fx, int pi) {
+    using skkbot2::render::reshade::Fx;
+    if (fx == Fx::Cas && pi == 0) return "Sharpness (0..1): sharpening strength.";
+    if (fx == Fx::Bloom) {
+        if (pi == 0) return "Threshold (0..1): brightness above which pixels glow.";
+        if (pi == 1) return "Intensity (0..3): strength of the bloom glow.";
+        if (pi == 2) return "Radius: blur radius of the bloom glow.";
+    }
+    if (fx == Fx::ColorGrade) {
+        if (pi == 0) return "Brightness (-1..1): overall brightness shift.";
+        if (pi == 1) return "Contrast (-1..1): contrast adjustment.";
+        if (pi == 2) return "Saturation (-1..1): color saturation.";
+        if (pi == 3) return "Temperature: negative = cooler, positive = warmer.";
+    }
+    if (fx == Fx::Vignette && pi == 0) return "Strength (0..1): edge darkening.";
+    if (fx == Fx::ChromaticAberration && pi == 0) return "Strength (0..0.03): RGB split amount.";
+    if (fx == Fx::Sepia && pi == 0) return "Strength (0..1): sepia amount.";
+    if (fx == Fx::Posterize && pi == 0) return "Levels (2..16): number of color levels.";
+    if (fx == Fx::Halftone && pi == 0) return "Scale: dot grid density.";
+    if (fx == Fx::Neon && pi == 0) return "Speed: pulse speed multiplier.";
+    if (fx == Fx::GodRays && pi == 0) return "Strength (0..1): ray intensity.";
+    if (fx == Fx::LensFlare && pi == 0) return "Strength (0..1): flare intensity.";
+    if (fx == Fx::Aurora && pi == 0) return "Strength (0..2): aurora intensity.";
+    if (fx == Fx::Sunset && pi == 0) return "Strength (0..1): sunset wash intensity.";
+    if (fx == Fx::FakeHdr && pi == 0) return "Strength (0..1): HDR contrast/glow amount.";
+    if (fx == Fx::Butter && pi == 0) return "Strength (0..1): wobble amount.";
+    if (fx == Fx::Raindrop && pi == 0) return "Strength (0..1): raindrop refraction amount.";
+    if (fx == Fx::Fog && pi == 0) return "Strength (0..1): fog density.";
+    if (fx == Fx::DustFilm && pi == 0) return "Strength (0..1): dust/scratch amount.";
+    if (fx == Fx::Polaroid && pi == 0) return "Strength (0..1): polaroid look amount.";
+    if (fx == Fx::Wobble && pi == 0) return "Speed: wobble speed multiplier.";
+    if (fx == Fx::MotionBlur && pi == 0) return "Strength (0..1): motion blur trail length.";
+    if (fx == Fx::RadialBlur && pi == 0) return "Strength (0..0.1): radial blur amount.";
+    if (fx == Fx::DepthFocus && pi == 0) return "Strength (0..1): focus blur amount.";
+    if (fx == Fx::Parallax && pi == 0) return "Depth (0..1): parallax shift amount.";
+    if (fx == Fx::Ascii && pi == 0) return "Scale: glyph grid density.";
+    if (fx == Fx::SplitScreen && pi == 0) return "Border: divider thickness in pixels.";
+    if (fx == Fx::CinematicLut && pi == 0) return "Strength (0..1): cinematic grade amount.";
+    if (fx == Fx::Halation && pi == 0) return "Strength (0..1): highlight halation glow.";
+    if (fx == Fx::AnamorphicStreak && pi == 0) return "Strength (0..1): horizontal streak intensity.";
+    if (fx == Fx::Caustics && pi == 0) return "Strength (0..1): underwater caustics intensity.";
+    if (fx == Fx::SpeedLines && pi == 0) return "Strength (0..1): radial speed lines opacity.";
+    if (fx == Fx::MatrixRain && pi == 0) return "Strength (0..1): digital rain mix amount.";
+    if (fx == Fx::Cartoon && pi == 0) return "Strength (0..1): ink outline and cel-shading strength.";
+    if (fx == Fx::FilmGrain && pi == 0) return "Strength (0..1): grain intensity.";
+    return "";
+}
+
+float drawReshadeSection(ImDrawList* draw, ImVec2 gridTL, float width, float top,
+                         float k, float openT) {
+    using namespace skkbot2::render::reshade;
+    auto& c = config();
+    ImFont* df = ImGui::GetFont();
+    ImFont* mf = mono();
+    const float kt = uiTextScale();
+
+    const float y0 = top;
+    const float rowH = 40.0f * k;
+    const float rowGap = 10.0f * k;
+    const float headH = 26.0f * k;
+    const float fieldW = 160.0f * k;
+    const float toggleW = 44.0f * k;
+    const float toggleH = 24.0f * k;
+    const float pillW = 160.0f * k;
+    const float pillH = 34.0f * k;
+    const float titleSize = pxSize(14.0f * kt);
+    const float textH = df ? df->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, "Menu").y
+                           : ImGui::GetFontSize();
+    const ImU32 capOff = theme::rgbText(179, 186, 204);
+
+    enum class RowKind { Head, Toggle, Float, Dropdown, Button };
+    struct Row {
+        RowKind kind = RowKind::Head;
+        std::string label;
+        std::string id;
+        bool* b = nullptr;
+        float* f = nullptr;
+        int* i = nullptr;
+        float mn = 0.0f, mx = 1.0f, step = 0.1f;
+        const char* fmt = "%.3g";
+        std::vector<std::string> items;
+        bool logToggle = false;
+        std::string revId;
+        bool revOn = true;
+        float revT = 1.0f;
+        std::string tipTitle;
+        std::vector<std::string> tipLines;
+        bool isProfile = false;
+        bool keepProfile = false;
+    };
+    std::vector<Row> rows;
+    rows.reserve(128);
+
+    auto pushHead = [&](const char* label) {
+        Row r;
+        r.kind = RowKind::Head;
+        r.label = label;
+        rows.push_back(std::move(r));
+    };
+    auto pushToggle = [&](const std::string& label, const std::string& id, bool* b,
+                          bool logChange = false) {
+        Row r;
+        r.kind = RowKind::Toggle;
+        r.label = label;
+        r.id = id;
+        r.b = b;
+        r.logToggle = logChange;
+        rows.push_back(std::move(r));
+    };
+    auto pushFloat = [&](const std::string& label, const std::string& id, float* f,
+                         float mn, float mx, float step, const char* fmt) {
+        Row r;
+        r.kind = RowKind::Float;
+        r.label = label;
+        r.id = id;
+        r.f = f;
+        r.mn = mn;
+        r.mx = mx;
+        r.step = step;
+        r.fmt = fmt;
+        rows.push_back(std::move(r));
+    };
+    auto pushDropdown = [&](const std::string& label, const std::string& id, int* i,
+                            std::initializer_list<const char*> names) {
+        Row r;
+        r.kind = RowKind::Dropdown;
+        r.label = label;
+        r.id = id;
+        r.i = i;
+        for (const char* n : names) r.items.emplace_back(n);
+        rows.push_back(std::move(r));
+    };
+    auto pushButton = [&](const std::string& label, const std::string& id) {
+        Row r;
+        r.kind = RowKind::Button;
+        r.label = label;
+        r.id = id;
+        rows.push_back(std::move(r));
+    };
+    auto setTip = [&](std::initializer_list<const char*> lines) {
+        Row& r = rows.back();
+        r.tipTitle = r.label;
+        r.tipLines.clear();
+        for (const char* l : lines) r.tipLines.emplace_back(l);
+    };
+    auto setTipTitle = [&](const std::string& title) {
+        rows.back().tipTitle = title;
+    };
+
+    auto pushEffectMode = [&](const std::string& label, const std::string& id,
+                              Fx effect, int* modePtr, const std::string& revId,
+                              bool revOn) {
+        const FxMeta& em = fxMeta(effect);
+        if (em.nModes <= 0) return;
+        Row r;
+        r.kind = RowKind::Dropdown;
+        r.label = label + " " + (em.modeLabel ? em.modeLabel : "Mode");
+        r.id = id + "_mode";
+        r.i = modePtr;
+        for (int mi = 0; mi < em.nModes && mi < 6; ++mi)
+            r.items.emplace_back(em.modes[mi]);
+        r.revId = revId;
+        r.revOn = revOn;
+        r.tipTitle = r.label;
+        if (effect == Fx::ColorGrade) {
+            for (const char* l : {
+                     "Preset color look (LUT):",
+                     "Vibrant - punchy saturated colors",
+                     "Teal & Orange - blockbuster teal/orange contrast",
+                     "Warm Film - warm analog film grade",
+                     "Cool Night - blue/cold night grade",
+                     "Pastel - soft low-contrast pastel tones"})
+                r.tipLines.emplace_back(l);
+        } else if (effect == Fx::SplitScreen) {
+            for (const char* l : {
+                     "Layout: how the frame is split:",
+                     "Horizontal - left/right halves",
+                     "Vertical - top/bottom halves",
+                     "Quad 2x2 - four tiles"})
+                r.tipLines.emplace_back(l);
+        }
+        rows.push_back(std::move(r));
+    };
+
+    auto pushEffectParams = [&](Fx effect, FxState& s, const std::string& idBase,
+                                const std::string& prefix, const std::string& revId,
+                                bool revOn) {
+        const FxMeta& em = fxMeta(effect);
+        for (int pi = 0; pi < em.nParams && pi < 4; ++pi) {
+            const ParamMeta& pm = em.params[pi];
+            const std::string label = prefix.empty()
+                ? std::string(em.title) + " " + pm.label
+                : prefix + " " + pm.label;
+            const char* fmt = pm.step >= 1.0f ? "%.0f"
+                            : pm.step >= 0.1f ? "%.2f" : "%.3f";
+            pushFloat(label, idBase + "_p" + std::to_string(pi), &s.p[pi],
+                      pm.min, pm.max, pm.step, fmt);
+            rows.back().revId = revId;
+            rows.back().revOn = revOn;
+            const char* d = reshadeParamDesc(effect, pi);
+            setTip({d && *d ? d : "Effect parameter."});
+        }
+    };
+
+    pushHead("GENERAL");
+    pushToggle("Enabled", "##rs_enabled", &c.enabled, true);
+    setTip({"Master switch for all ReShade post-processing.",
+            "When off nothing is changed in video or live."});
+    pushToggle("Apply to Video", "##rs_video", &c.applyVideo);
+    setTip({"Run the enabled chain on recorded video frames.",
+            "Animated effects use video time (pts/fps), deterministic."});
+    pushToggle("Apply to Live", "##rs_live", &c.applyLive);
+    setTip({"Run the enabled chain on the live screen while playing."});
+    pushToggle("Global Scene (Live)", "##rs_global", &c.globalScene);
+    setTip({"OFF: effects wrap only the level layer; menus stay clean.",
+            "ON: effects wrap the whole running scene (menus and overlays too)."});
+    pushToggle("Exclude Player", "##rs_exclude_player", &c.excludePlayer);
+    setTip({"Keep the player untouched by the shader chain (video and live).",
+            "Covers the character plus its trails, particles, ghost trail and",
+            "fire/dash sprites. Effects run on the player-less frame; the raw",
+            "player nodes are composited on top. Live uses a single scene pass."});
+    for (size_t gi = rows.size() - 5; gi < rows.size(); ++gi) rows[gi].keepProfile = true;
+
+    pushHead("LIVE OUTPUT");
+    pushDropdown("Anti-Aliasing", "##rs_aad", &c.aa,
+                 {"Off", "FXAA", "SMAA High", "SMAA Ultra"});
+    setTip({"Post-process anti-aliasing, applied first in the chain.",
+            "Off - disabled",
+            "FXAA - fast approximate anti-aliasing (1 pass, slight soften)",
+            "SMAA High - morphological AA (3 passes, sharper than FXAA)",
+            "SMAA Ultra - higher-quality SMAA edge search (3 passes)"});
+
+    pushHead("POST-PROCESS");
+    static const Fx kStandalone[] = {
+        Fx::Cas, Fx::Bloom, Fx::ColorGrade, Fx::CinematicLut,
+        Fx::FakeHdr, Fx::Fog, Fx::Halation, Fx::AnamorphicStreak,
+        Fx::Vignette, Fx::SplitScreen
+    };
+    for (Fx fx : kStandalone) {
+        const int fi = static_cast<int>(fx);
+        const FxMeta& meta = fxMeta(fx);
+        FxState& s = c.fx[fi];
+        const std::string base = "##rs_fx" + std::to_string(fi);
+        pushToggle(meta.title, base + "_on", &s.on);
+        setTip({reshadeFxDesc(fx)});
+        const std::string rev = base + "_rev";
+        pushEffectParams(fx, s, base, "", rev, s.on);
+        pushEffectMode(meta.title, base, fx, &s.mode, rev, s.on);
+    }
+
+    pushHead("EFFECT GROUPS");
+    for (int g = 0; g < kGroupCount; ++g) {
+        const GroupMeta& gm = groupMeta(static_cast<Group>(g));
+        GroupState& gs = c.group[g];
+        const std::string gbase = "##rs_group" + std::to_string(g);
+        pushToggle(gm.title, gbase + "_on", &gs.on);
+        setTip({reshadeGroupDesc(static_cast<Group>(g))});
+        const std::string grev = gbase + "_rev";
+        gs.mode = std::clamp(gs.mode, 0, std::max(0, gm.count - 1));
+        {
+            Row r;
+            r.kind = RowKind::Dropdown;
+            r.label = std::string(gm.title) + " Mode";
+            r.id = gbase + "_mode";
+            r.i = &gs.mode;
+            for (int m = 0; m < gm.count; ++m)
+                r.items.emplace_back(fxMeta(gm.fx[m]).title);
+            r.revId = grev;
+            r.revOn = gs.on;
+            r.tipTitle = r.label;
+            r.tipLines.emplace_back("Selects the single active mode of this group:");
+            for (int m = 0; m < gm.count; ++m) {
+                const Fx mfx = gm.fx[m];
+                r.tipLines.emplace_back(std::string(fxMeta(mfx).title) + " - " +
+                                        reshadeFxShortDesc(mfx));
+            }
+            rows.push_back(std::move(r));
+        }
+        const Fx active = gm.fx[gs.mode];
+        pushEffectParams(active, c.fx[static_cast<int>(active)], gbase, "", grev, gs.on);
+    }
+
+    pushHead("PROFILE");
+    {
+        Row r;
+        r.kind = RowKind::Dropdown;
+        r.label = "Profile";
+        r.id = "##rs_profile";
+        r.i = &c.profile;
+        r.isProfile = true;
+        for (int i = 0; i < kProfileCount; ++i)
+            r.items.emplace_back(profileName(static_cast<Profile>(i)));
+        r.tipTitle = "Effect profile";
+        r.tipLines.emplace_back("Ready-made look: sets master switch, AA, effects, groups and params.");
+        r.tipLines.emplace_back("Any manual change below switches the profile to Custom.");
+        r.tipLines.emplace_back("Custom - keep your own tweaks.");
+        for (int i = 1; i < kProfileCount; ++i) {
+            const Profile pp = static_cast<Profile>(i);
+            r.tipLines.emplace_back(std::string(profileName(pp)) + " - " + profileDesc(pp));
+        }
+        rows.push_back(std::move(r));
+    }
+    pushButton("Save Preset (JSON)", "##rs_preset_save");
+    setTip({"Save current ReShade effects, groups, parameters and quality",
+            "to reshade_preset.json in the mod save directory."});
+    pushButton("Load Preset (JSON)", "##rs_preset_load");
+    setTip({"Load ReShade settings from reshade_preset.json in the mod save directory."});
+    pushButton("Reset to defaults", "##rs_reset");
+    setTip({"Reset every ReShade setting to defaults and save:",
+            "profile (Custom), groups, modes, parameters, quality and output switches."});
+
+    float rowsH = 0.0f;
+    for (Row& r : rows) {
+        if (r.kind == RowKind::Head) {
+            rowsH += headH;
+        } else {
+            if (!r.revId.empty()) {
+                r.revT = anim01(ImGui::GetID(r.revId.c_str()),
+                                r.revOn ? 1.0f : 0.0f, 11.0f);
+            }
+            rowsH += (rowH + rowGap) * r.revT;
+        }
+    }
+
+    const float seen = openT * rowsH;
+    if (openT <= 0.001f || seen <= 0.001f) return kSectionGap * k;
+    draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y0 - 12.0f * k),
+                       ImVec2(gridTL.x + width + 12.0f * k, y0 + seen + 12.0f * k), true);
+
+    const float labelSize = pxSize(9.0f * kt);
+    const float labelSpacing = 1.2f * kt;
+    const float groupSize = pxSize(9.0f * kt);
+    const float fx = gridTL.x + width - fieldW;
+    const float px = gridTL.x + width - pillW;
+    const float tgx = gridTL.x + width - toggleW;
+    float y = y0;
+
+    auto drawRow = [&](const Row& row, float rowY, float visibleBot) {
+        const bool rowLive = rowY + rowH <= visibleBot + rowH * 0.15f;
+        const bool revealed = (rowY + rowH) <= visibleBot + 1.0f;
+        const bool active = rowLive && revealed;
+
+        const bool on = (row.kind == RowKind::Toggle && row.b) ? *row.b : true;
+        const ImVec2 tPos(gridTL.x, rowY + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, row.label.c_str(),
+                         on ? theme::rgbText(222, 228, 242) : capOff,
+                         on ? theme::rgbText(240, 245, 255) : capOff);
+
+        {
+            const ImVec2 lsz = df ? df->CalcTextSizeA(titleSize, FLT_MAX, 0.0f,
+                                                      row.label.c_str())
+                                  : ImGui::CalcTextSize(row.label.c_str());
+            const float qSize = 16.0f * k;
+            const ImVec2 qMin(tPos.x + lsz.x + 8.0f * k,
+                              rowY + (rowH - qSize) * 0.5f);
+            const ImVec2 qMax(qMin.x + qSize, qMin.y + qSize);
+            const std::string qid = row.id + "_q";
+            ImGui::SetCursorScreenPos(qMin);
+            ImGui::InvisibleButton(qid.c_str(), ImVec2(qSize, qSize));
+            const bool qHov = active && ImGui::IsItemHovered();
+            const ImU32 qCol = qHov ? theme::rgbText(235, 242, 255)
+                                    : theme::rgbText(150, 164, 188);
+            const ImVec2 qc((qMin.x + qMax.x) * 0.5f, (qMin.y + qMax.y) * 0.5f);
+            draw->AddCircle(qc, qSize * 0.5f, qCol, 0, 1.2f);
+            drawCenteredQuestion(draw, qc, qCol);
+            if (qHov && (!row.tipLines.empty() || !row.tipTitle.empty())) {
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.f * k, 16.f * k));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.f * k);
+                ImGui::BeginTooltip();
+                ImGui::Dummy(ImVec2(340.f * k, 0.f));
+                auto centered = [&](const char* txt) {
+                    const float wtxt = ImGui::CalcTextSize(txt).x;
+                    const float avail = ImGui::GetContentRegionAvail().x;
+                    if (avail > wtxt)
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - wtxt) * 0.5f);
+                    ImGui::TextUnformatted(txt);
+                };
+                const char* title = row.tipTitle.empty() ? row.label.c_str()
+                                                         : row.tipTitle.c_str();
+                centered(title);
+                if (!row.tipLines.empty()) ImGui::Spacing();
+                for (const std::string& line : row.tipLines) centered(line.c_str());
+                ImGui::EndTooltip();
+                ImGui::PopStyleVar(2);
+            }
+        }
+
+        switch (row.kind) {
+            case RowKind::Toggle: {
+                const ImVec2 tog(tgx, rowY + (rowH - toggleH) * 0.5f);
+                if (toggleAt(row.id.c_str(), tog, *row.b, active)) {
+                    *row.b = !*row.b;
+                    if (!row.keepProfile) c.profile = 0;
+                    skkbot2::render::reshade::saveSettings();
+                    if (row.logToggle) {
+                        skkbot2::Logger::get().info("ReShade: enabled -> {}",
+                            c.enabled ? "on" : "off");
+                    }
+                }
+                break;
+            }
+            case RowKind::Float: {
+                const float fy = rowY + (rowH - 34.0f * k) * 0.5f;
+                float v = *row.f;
+                if (numberField(mf, row.id.c_str(), ImVec2(fx, fy), fieldW, v,
+                                row.mn, row.mx, nullptr, row.fmt, active, row.step,
+                                row.step * 0.1f)) {
+                    *row.f = std::clamp(v, row.mn, row.mx);
+                    c.profile = 0;
+                    skkbot2::render::reshade::saveSettings();
+                }
+                break;
+            }
+            case RowKind::Dropdown: {
+                const float fy = rowY + (rowH - 34.0f * k) * 0.5f;
+                const int cur = std::clamp(*row.i, 0,
+                    std::max(0, static_cast<int>(row.items.size()) - 1));
+                const char* preview = row.items.empty() ? "" : row.items[cur].c_str();
+                const int pick = dropdownField(mf, row.id.c_str(), ImVec2(fx, fy),
+                                               fieldW, preview, row.items, cur, active);
+                if (pick >= 0 && pick < static_cast<int>(row.items.size())) {
+                    if (row.isProfile) {
+                        skkbot2::render::reshade::applyProfile(
+                            static_cast<Profile>(pick));
+                    } else {
+                        *row.i = pick;
+                        c.profile = 0;
+                        skkbot2::render::reshade::saveSettings();
+                    }
+                }
+                break;
+            }
+            case RowKind::Button: {
+                const float by = rowY + (rowH - pillH) * 0.5f;
+                const char* btnLabel =
+                    (row.id == "##rs_preset_save") ? "SAVE"
+                    : (row.id == "##rs_preset_load") ? "LOAD"
+                    : "RESET";
+                if (selectionToggle(row.id.c_str(), ImVec2(px, by), ImVec2(pillW, pillH),
+                                    mf, labelSize, labelSpacing, btnLabel, false, true,
+                                    active)) {
+                    if (row.id == "##rs_preset_save") {
+                        skkbot2::render::reshade::saveUserPreset();
+                    } else if (row.id == "##rs_preset_load") {
+                        skkbot2::render::reshade::loadUserPreset();
+                    } else {
+                        skkbot2::render::reshade::resetDefaults();
+                        skkbot2::Logger::get().info("ReShade: settings reset to defaults");
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    };
+
+    const float pageBot = y0 + seen;
+    for (size_t i = 0; i < rows.size();) {
+        const Row& row = rows[i];
+        if (row.kind == RowKind::Head) {
+            if (y + headH <= pageBot) {
+                const float capH = df ? df->CalcTextSizeA(groupSize, FLT_MAX, 0.0f,
+                                                         row.label.c_str()).y
+                                      : ImGui::GetFontSize();
+                const ImVec2 capPos(gridTL.x, y + (headH - capH) * 0.5f);
+                drawGradientText(draw, df, groupSize, capPos, row.label.c_str(),
+                                 theme::rgb(150, 158, 178), theme::rgb(150, 158, 178));
+                const float capW = df ? df->CalcTextSizeA(groupSize, FLT_MAX, 0.0f,
+                                                          row.label.c_str()).x
+                                      : 60.0f * k;
+                const float ruleY = y + headH - 6.0f * k;
+                const float ruleX = gridTL.x + capW + 10.0f * k;
+                if (ruleX < gridTL.x + width) {
+                    draw->AddLine(ImVec2(ruleX, ruleY),
+                                  ImVec2(gridTL.x + width, ruleY), theme::Line, 1.0f);
+                }
+            }
+            y += headH;
+            ++i;
+            continue;
+        }
+
+        if (row.revId.empty()) {
+            drawRow(row, y, pageBot);
+            y += rowH + rowGap;
+            ++i;
+            continue;
+        }
+
+        size_t end = i + 1;
+        while (end < rows.size() && rows[end].kind != RowKind::Head &&
+               rows[end].revId == row.revId) {
+            ++end;
+        }
+        const size_t count = end - i;
+        const float t = row.revT;
+        const float fullH = static_cast<float>(count) * (rowH + rowGap);
+        const float easedH = fullH * t;
+        if (t > 0.001f) {
+            const float groupTop = y;
+            const float groupBot = groupTop + easedH;
+            const float visibleBot = std::min(pageBot, groupBot);
+            if (visibleBot > groupTop - 12.0f * k) {
+                draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, groupTop - 12.0f * k),
+                                   ImVec2(gridTL.x + width + 12.0f * k, visibleBot),
+                                   true);
+                for (size_t j = i; j < end; ++j) {
+                    const float rowY = groupTop +
+                                       static_cast<float>(j - i) * (rowH + rowGap);
+                    drawRow(rows[j], rowY, visibleBot);
+                }
+                draw->PopClipRect();
+            }
+        }
+        y += easedH;
+        i = end;
+    }
+
+    draw->PopClipRect();
+    return 20.0f * k + seen + kSectionGap * k;
+}
+
+
 void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
     const float left = min.x + kBodyPadX * k;
     const float width = (max.x - min.x) - kBodyPadX * 2.0f * k;
@@ -4853,7 +5540,16 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
             head = "VISUAL";
             open = &state().waveTrailOpen;
             break;
-        case Tab::Render: head = "VIDEO"; open = &state().renderOpen; break;
+        case Tab::Render:
+            if (state().renderReshadeScreen) {
+                drawPageHeading = false;
+                head = "RESHADE";
+                open = &state().reshadeOpen;
+            } else {
+                head = "VIDEO";
+                open = &state().renderOpen;
+            }
+            break;
         case Tab::Settings: drawPageHeading = false; break;
     }
 
@@ -4998,13 +5694,59 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
         return;
     }
 
+    if (state().tab == Tab::Render && state().renderReshadeScreen) {
+        initRenderTab();
+
+        const float viewTop = y + 20.0f * k;
+        const float btnH = 40.0f * k;
+        const float btnGap = 12.0f * k;
+        const float viewBot = max.y - kBodyPadBottom * k - btnH - btnGap;
+
+        if (sectionHeading(draw, ImVec2(left, 0), width, y, "RESHADE",
+                           state().reshadeOpen, nullptr, k, 1.0f,
+                           "render_reshade_page")) {
+            state().reshadeOpen = !state().reshadeOpen;
+        }
+
+        float curY = viewTop - state().bodyScroll;
+        draw->PushClipRect(ImVec2(left - 16.0f * k, viewTop - 16.0f * k),
+                           ImVec2(max.x + 16.0f * k, viewBot), true);
+        const float rsT = anim01(ImGui::GetID("##beta_reshade_open"),
+                                 state().reshadeOpen ? 1.0f : 0.0f, 11.0f);
+        curY += drawReshadeSection(draw, ImVec2(left, curY), width, curY, k, rsT);
+        draw->PopClipRect();
+
+        applyBodyScroll(draw, min, max, viewTop, viewBot,
+                        (curY + state().bodyScroll) - viewTop, k);
+
+        if (buttonPrimary("##beta_back_reshade", ImVec2(left, viewBot + btnGap),
+                          ImVec2(width, btnH), "BACK", nullptr, true,
+                          theme::Accent, theme::AccentLight)) {
+            state().renderReshadeScreen = false;
+            state().bodyScroll = 0.0f;
+        }
+        {
+            const ImVec2 bp(left, viewBot + btnGap);
+            const ImVec2 bs(width, btnH);
+            if (ImGui::GetIO().MouseClicked[ImGuiMouseButton_Left] &&
+                ImGui::IsMouseHoveringRect(bp, add(bp, bs)) &&
+                state().renderReshadeScreen &&
+                !dropdownClickConsumedThisFrame()) {
+                state().renderReshadeScreen = false;
+                state().bodyScroll = 0.0f;
+            }
+        }
+        return;
+    }
+
     if (state().tab == Tab::Render) {
         initRenderTab();
 
         const float viewTop = y + 27.0f * k;
         const float btnH = 40.0f * k;
         const float btnGap = 12.0f * k;
-        const float viewBot = max.y - kBodyPadBottom * k - btnH - btnGap;
+        const float actionY = max.y - kBodyPadBottom * k - btnH;
+        const float viewBot = actionY - btnGap;
         const float vidT = anim01(ImGui::GetID("##beta_video_open"),
                                   state().renderOpen ? 1.0f : 0.0f, 11.0f);
         float curY = viewTop - state().bodyScroll;
@@ -5020,7 +5762,7 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
         applyBodyScroll(draw, min, max, viewTop, viewBot,
                         (curY + state().bodyScroll) - viewTop, k);
 
-        drawRenderAction(draw, ImVec2(left, viewBot + btnGap), width, k);
+        drawRenderAction(draw, ImVec2(left, actionY), width, k);
         return;
     }
 
@@ -5685,7 +6427,12 @@ void render(bool open) {
                  ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings);
     ImGui::BeginDisabled(closing);
 
-    if (closing) dropdownOpenId() = 0;
+    dropdownBeginFrameGuard();
+
+    if (closing) {
+        dropdownOpenId() = 0;
+        dropdownPanelRectValid() = false;
+    }
 
     const ImVec2 min = ImGui::GetWindowPos();
     const ImVec2 max = add(min, ImGui::GetWindowSize());
@@ -5706,6 +6453,9 @@ void render(bool open) {
         view.noclipScroll = 0.0f;
         if (view.tab != Tab::Settings) {
             view.keybindScreen = false;
+        }
+        if (view.tab != Tab::Render) {
+            view.renderReshadeScreen = false;
         }
         if (view.tab == Tab::Record) {
             skkbot2::gui::get().refreshMacroList();
@@ -5856,6 +6606,7 @@ void render(bool open) {
         }
     }
 
+    dropdownEndFrameGuard();
     ImGui::EndDisabled();
 
     ImGui::End();

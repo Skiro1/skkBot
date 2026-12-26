@@ -1,3 +1,27 @@
+# v0.1.85 (2026-12-26)
+D3D11 Zero-Copy render pipeline, ReShade post-processing with SMAA and 20 presets, async logging, opacity LUT optimization, and Geode v6.2.0 support.
+
+## New Features
+- **ReShade post-processing (`RENDER -> RESHADE`)**: added a post-processing sub-screen for both live gameplay and video rendering, with grouped shader effects, logical pass ordering, `?` tooltips, animated sub-option rows, and JSON preset import/export.
+- **New shaders & SMAA**: added Dual Kawase Bloom, Matrix Rain, Cartoon, reworked CRT, **SMAA High / SMAA Ultra** (ported from BetterVisuals), subtle DepthFocus (in Cinema/RTX), standalone FakeHdr/Fog, and additional fun/post shaders.
+- **20 calibrated presets**: added curated presets calibrated against reference shaders, including **Showcase** and **Showcase 4K**.
+- **Exclude Player**: option to keep the player and wave trail outside the ReShade post-processing chain.
+
+## Improvements
+- **D3D11 Zero-Copy pipeline (`WGL_NV_DX_interop2 -> HLSL NV12 -> NVENC`)**: added a zero-copy GL-to-D3D11-to-NVENC path with automatic fallback to CUDA. Uses an 8-slot direct-to-shared RGBA8 pool (eliminating the intermediate `m_sceneFbo` copy), batched `wglDXLockObjectsNV`/`wglDXUnlockObjectsNV` (8× fewer GL↔D3D11 barriers), and HLSL R8/RG8 pixel shaders for GPU NV12 conversion (replacing `ID3D11VideoProcessor`). `batch=8` is enabled for both 2K and 4K with ring-overflow protection and tail-batch flush on stop.
+- **NVENC & scheduler tuning**: increased NVENC surface headroom (`surfaces=32`), set `gop=4*fps`, raised thread priority to `ABOVE_NORMAL`, and disabled EcoQoS during rendering.
+- **Asynchronous logging**: moved log file/console writes to a background writer thread with cached `localtime_s`, eliminating synchronous flush stalls during rendering.
+- **`opacityModForGroup` flat LUT**: replaced repeated `std::unordered_map` lookups inside `PlayLayer::updateVisibility` with a bit-exact, per-frame `float[10000]` cache refreshed after `preUpdateVisibility` (dirty-entry reset only).
+- **Live ReShade effect cache**: avoids visit-hook overhead when no live ReShade effects are active.
+- **Geode v6.2.0 support**: updated target SDK in `mod.json` to `6.2.0` (`TulipHook 3.1.17`, `crashy 1.1.4`, `asp2 1.6.6`).
+
+## Fixes
+- **Fixed ReShade shader and OpenGL state issues**: fixed 8 shader bugs and `wallSeconds` float jitter; properly synchronized `blend equation`, per-node `projection`, `VAO`, and `ccGL` texture/program caches (fixing live ReShade, blur, and wave trail visibility with `Exclude Player`); removed broken `Render Scale`/`Upscale` controls; and protected aux render targets.
+- **Fixed GUI dropdowns & RESHADE layout**: prevented dropdown lists from clipping outside the bot window, fixed dropdown click-through by suppressing `MouseDown`, centered `?` tooltip badges, and fixed animated hidden-row spacing in `RESHADE`.
+- **Fixed obsolete `BUG-120` loader patch warnings on Geode 6.2.0**: cleanly skips the `userTriedToLoadDLLs` patch when `K32EnumProcessModules` is not imported (removed in Geode `6.2.0`).
+
+---
+
 # v0.1.84 (2026-12-25)
 SKK end-level fix, logging default fix, and Eclipse speedhack compatibility guard.
 

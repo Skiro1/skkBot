@@ -26,9 +26,10 @@ that replaces the cocos frontend of the old skkBot.
     range coding without heavy physics snapshots (Recording & Playback, including playback
     from mid-level; stores the attempt seed for bit-exact RNG; v5 compression).
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
-  **CUDA Zero-Copy Direct Interop** (async GPU event sync -> NVENC transfer), **Fast Render mode**
+  **D3D11 Zero-Copy (`WGL_NV_DX_interop2 -> HLSL NV12 -> NVENC`)** with **CUDA Zero-Copy** fallback, **Fast Render mode**
   (xdNako-style present skip, uncapped FPS), optional **Shader Scale** (0.25x–1.00x),
-  improved NVENC throughput, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
+  **ReShade post-processing** (live & render, grouped effects, **SMAA High/Ultra**, **20 presets**, **Exclude Player**),
+  improved NVENC throughput, async logging, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
   full encoder list (libx264, libx265, NVENC, AMF, QSV, AV1, VP9/VP8, MPEG-4, ProRes,
   MJPEG, ...), presets 144p–8K, 1–240 FPS, bitrate 5–300 Mbps, video + audio fade in/out,
   speedhack during render, live render monitor; audio AAC/MP3/Opus/Vorbis/

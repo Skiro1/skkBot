@@ -396,6 +396,16 @@ private:
     bool m_cudaZeroCopy = false;
     bool m_usingCudaZeroCopy = false;
     bool m_usingCudaTextureDirect = false;
+    bool m_usingD3D11ZeroCopy = false;
+    bool m_d3d11BatchActive = false;
+    int m_d3d11BatchSlot = 0;
+    struct PendingD3D11Frame {
+        int slot = 0;
+        int64_t pts = 0;
+        bool flipY = false;
+    };
+    std::vector<PendingD3D11Frame> m_d3d11Pending;
+    void commitD3D11Slot(int slot, int64_t pts, bool flipY);
     bool m_fastRender = false;
     float m_shaderScale = 1.0f;
     AVBufferRef* m_hwDeviceCtx = nullptr;
@@ -416,6 +426,9 @@ private:
     bool m_animIntervalSaved = false;
     bool m_animIntervalPaused = false;
     bool m_timerPeriodActive = false;
+    unsigned long m_savedPriorityClass = 0;
+    bool m_priorityBoosted = false;
+    bool m_powerThrottleDisabled = false;
 };
 
 }

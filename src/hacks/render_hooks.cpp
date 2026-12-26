@@ -1,5 +1,6 @@
 #include "skkBot.hpp"
 #include "render/renderer.hpp"
+#include "render/reshade.hpp"
 #include "render/audiocap.hpp"
 #include "gui/skkbot_gui.hpp"
 #include "version_offsets.hpp"
@@ -372,6 +373,12 @@ class $modify(CCEGLView) {
             locked = false;
         }
         CCEGLView::toggleLockCursor(locked);
+    }
+
+    $override
+    void toggleFullScreen(bool value, bool borderless, bool fix) {
+        skkbot2::render::reshade::resetResources();
+        CCEGLView::toggleFullScreen(value, borderless, fix);
     }
 };
 

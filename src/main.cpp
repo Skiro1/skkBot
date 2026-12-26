@@ -15,6 +15,7 @@
 #include "hacks/practice_music_sync.hpp"
 #include "logger/logger.hpp"
 #include "render/renderer.hpp"
+#include "render/reshade.hpp"
 #ifdef GEODE_IS_WINDOWS
 #include "physics/step_grid_hooks.hpp"
 #include "physics/cocos_string_opt.hpp"
@@ -75,6 +76,7 @@ static PatchCleanup g_patchCleanup;
 
 $on_mod(Loaded) {
     auto& logger = skkbot2::Logger::get();
+    skkbot2::render::reshade::loadSettings();
     {
         auto* mod = Mod::get();
         const bool fileOn = mod->getSavedValue<bool>("gui_file_logging", false);
@@ -87,6 +89,7 @@ $on_mod(Loaded) {
     skkbot2::memtrack::initModules();
 
     static uintptr_t s_geodeCallSite = 0;
+    bool geodeDllCheckRemoved = false;
     {
         auto patchLog = [](const std::string& msg) {
             skkbot2::log::error("[GEODE-PATCH] {}", msg);
@@ -124,7 +127,9 @@ $on_mod(Loaded) {
                 }
             }
             if (!iatSlotRva) {
-                patchLog("failed: K32EnumProcessModules import not found");
+                geodeDllCheckRemoved = true;
+                skkbot2::log::info(
+                    "[GEODE-PATCH] skipped: K32EnumProcessModules import absent (removed in Geode 6.2.0)");
                 break;
             }
 
@@ -212,6 +217,9 @@ $on_mod(Loaded) {
             skkbot2::Logger::get().flush();
         };
         do {
+            if (geodeDllCheckRemoved) {
+                break;
+            }
             HMODULE geode = GetModuleHandleW(L"Geode.dll");
             if (!geode) { patchLog("failed: Geode.dll handle not found"); break; }
             const uintptr_t base = (uintptr_t)geode;

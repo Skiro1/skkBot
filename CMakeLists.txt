@@ -87,11 +87,16 @@ if (WIN32)
         src/render/capture.cpp
         src/render/hwprobe.cpp
         src/render/cuda_interop.cpp
+        src/render/d3d11_interop.cpp
         src/render/renderer.cpp
         src/render/audiocap.cpp
         src/render/effect_batch.cpp
         src/render/effect_copies.cpp
         src/render/child_sort_opt.cpp
+        src/render/opacity_lut_opt.cpp
+        src/render/reshade.cpp
+        src/render/reshade_hooks.cpp
+        src/render/smaa/smaa_shader.cpp
     )
 endif()
 

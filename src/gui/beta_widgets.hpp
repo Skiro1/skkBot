@@ -1135,6 +1135,94 @@ inline bool dropdownClickConsumedThisFrame() {
     return dropdownConsumedClickFrame() == ImGui::GetFrameCount();
 }
 
+inline ImGuiID& dropdownPanelOwner() {
+    static ImGuiID id = 0;
+    return id;
+}
+inline ImVec4& dropdownPanelRect() {
+    static ImVec4 r(0.0f, 0.0f, 0.0f, 0.0f);
+    return r;
+}
+inline bool& dropdownPanelRectValid() {
+    static bool v = false;
+    return v;
+}
+inline bool& dropdownClickSuppressActive() {
+    static bool v = false;
+    return v;
+}
+inline bool* dropdownSavedRawClicks() {
+    static bool c[3] = {false, false, false};
+    return c;
+}
+inline bool* dropdownSavedMouseDown() {
+    static bool d[3] = {false, false, false};
+    return d;
+}
+inline bool* dropdownSavedMouseClicked() {
+    static bool c[3] = {false, false, false};
+    return c;
+}
+inline bool* dropdownSavedMouseReleased() {
+    static bool r[3] = {false, false, false};
+    return r;
+}
+
+inline void dropdownBeginFrameGuard() {
+    ImGuiIO& io = ImGui::GetIO();
+    bool* raw = dropdownSavedRawClicks();
+    bool* savedDown = dropdownSavedMouseDown();
+    bool* savedClicked = dropdownSavedMouseClicked();
+    bool* savedReleased = dropdownSavedMouseReleased();
+    for (int b = 0; b < 3; ++b) {
+        savedDown[b] = io.MouseDown[b];
+        savedClicked[b] = io.MouseClicked[b];
+        savedReleased[b] = io.MouseReleased[b];
+        raw[b] = io.MouseClicked[b] ||
+                 (io.MouseDown[b] && io.MouseDownDuration[b] == 0.0f);
+    }
+
+    const ImGuiID openId = dropdownOpenId();
+    if (openId == 0 || openId != dropdownPanelOwner()) {
+        dropdownPanelRectValid() = false;
+    }
+    bool over = false;
+    if (dropdownPanelRectValid() && openId != 0 && ImGui::IsMousePosValid(&io.MousePos)) {
+        const ImVec4& r = dropdownPanelRect();
+        over = io.MousePos.x >= r.x && io.MousePos.x <= r.z &&
+               io.MousePos.y >= r.y && io.MousePos.y <= r.w;
+    }
+    dropdownClickSuppressActive() = over;
+    if (over) {
+        for (int b = 0; b < 3; ++b) {
+            io.MouseDown[b] = false;
+            io.MouseClicked[b] = false;
+            io.MouseReleased[b] = false;
+        }
+    }
+}
+
+inline void dropdownEndFrameGuard() {
+    if (!dropdownClickSuppressActive()) return;
+    dropdownClickSuppressActive() = false;
+    ImGuiIO& io = ImGui::GetIO();
+    const bool* savedDown = dropdownSavedMouseDown();
+    const bool* savedClicked = dropdownSavedMouseClicked();
+    const bool* savedReleased = dropdownSavedMouseReleased();
+    for (int b = 0; b < 3; ++b) {
+        io.MouseDown[b] = savedDown[b];
+        io.MouseClicked[b] = savedClicked[b];
+        io.MouseReleased[b] = savedReleased[b];
+    }
+}
+
+inline bool dropdownRawClicked(int button) {
+    if (dropdownClickSuppressActive()) {
+        return button >= 0 && button < 3 && dropdownSavedRawClicks()[button];
+    }
+    return ImGui::IsMouseClicked(button);
+}
+
 inline int dropdownField(ImFont* font, const char* id, ImVec2 pos, float width,
                          const char* preview, const std::vector<std::string>& items,
                          int curIndex, bool enabled) {
@@ -1248,21 +1336,38 @@ const float rows = static_cast<float>(items.size());
 const float contentH = rows * itemH + std::max(0.0f, rows - 1.0f) * rowGap;
 const float panelW = size.x;
 const float dispH = ImGui::GetIO().DisplaySize.y;
+const ImVec2 winPos = ImGui::GetWindowPos();
+const ImVec2 winSize = ImGui::GetWindowSize();
+const float boundMargin = 6.0f * k;
+const float boundTop = winPos.y + boundMargin;
+float boundBot = winPos.y + winSize.y - boundMargin;
+if (dispH > 0.0f) boundBot = std::min(boundBot, dispH - boundMargin);
+const float boundsH = std::max(itemH + 2.0f * pad, boundBot - boundTop);
 const float capH = dispH > 0.0f ? dispH * 0.45f : 240.0f * k;
-const float panelH = 2.0f * pad + std::min(contentH, std::max(3.0f * itemH, capH));
+const float viewCap = std::min(std::max(3.0f * itemH, capH),
+                               std::max(itemH, boundsH - 2.0f * pad));
+const float panelH = 2.0f * pad + std::min(contentH, viewCap);
 const float viewH = panelH - 2.0f * pad;
 
 const float belowY = pos.y + size.y + gapY;
-const float aboveY = pos.y - gapY - panelH;
-const float panelY = (dispH > 0.0f && belowY + panelH > dispH && aboveY > 0.0f) ? aboveY : belowY;
+const float aboveBaseY = pos.y - gapY;
+const float spaceBelow = boundBot - belowY;
+const float spaceAbove = aboveBaseY - boundTop;
+const bool placeAbove = spaceBelow < panelH && spaceAbove > spaceBelow;
+float panelY = placeAbove ? aboveBaseY - panelH : belowY;
+panelY = std::clamp(panelY, boundTop, std::max(boundTop, boundBot - panelH));
 
 const ImVec2 panelMin(pos.x, panelY);
 const ImVec2 panelMax(pos.x + panelW, panelY + panelH);
 const float maxScroll = std::max(0.0f, contentH - viewH);
 scroll = std::clamp(scroll, 0.0f, maxScroll);
 
+dropdownPanelOwner() = key;
+dropdownPanelRect() = ImVec4(panelMin.x, panelMin.y, panelMax.x, panelMax.y);
+dropdownPanelRectValid() = true;
+
 const bool overPanel = ImGui::IsMouseHoveringRect(panelMin, panelMax);
-const bool clickNow = ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) || ImGui::IsMouseClicked(2);
+const bool clickNow = dropdownRawClicked(0) || dropdownRawClicked(1) || dropdownRawClicked(2);
 
 if (clickNow && overPanel) {
     markDropdownClickConsumed();
@@ -1295,7 +1400,8 @@ fg->AddRectFilled(panelMin, panelMax, theme::ModalBg, r);
 
 const float listTop = panelMin.y + pad;
 const ImU32 textCol = enabled ? theme::rgbText(220, 227, 243) : theme::rgb(158, 167, 187);
-const float maxLabelW = panelW - 2.0f * pad;
+const bool hasScroll = maxScroll > 0.0f;
+const float maxLabelW = panelW - 2.0f * pad - (hasScroll ? 6.0f * k : 0.0f);
 for (size_t i = 0; i < items.size(); ++i) {
     const float rowY = listTop + static_cast<float>(i) * (itemH + rowGap) - scroll;
     if (rowY + itemH < listTop || rowY > listTop + viewH) continue;
@@ -1333,6 +1439,19 @@ for (size_t i = 0; i < items.size(); ++i) {
         picked = static_cast<int>(i);
         openId = 0;
     }
+}
+if (hasScroll) {
+    const float barW = 3.0f * k;
+    const float trackX = panelMax.x - 4.5f * k;
+    const float trackTop = listTop;
+    const float trackBot = listTop + viewH;
+    fg->AddRectFilled(ImVec2(trackX, trackTop), ImVec2(trackX + barW, trackBot),
+                      theme::rgb(120, 135, 170, 45), barW * 0.5f);
+    const float thumbH = std::max(itemH * 0.6f, viewH * viewH / std::max(1.0f, contentH));
+    const float thumbY = trackTop + (viewH - thumbH) *
+                         (maxScroll > 0.0f ? std::clamp(scroll / maxScroll, 0.0f, 1.0f) : 0.0f);
+    fg->AddRectFilled(ImVec2(trackX, thumbY), ImVec2(trackX + barW, thumbY + thumbH),
+                      theme::rgb(150, 170, 215, 150), barW * 0.5f);
 }
 fg->PopClipRect();
 fg->AddRect(panelMin, panelMax, theme::ModalBorder, r, 0, 1.0f);

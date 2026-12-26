@@ -28,6 +28,8 @@ class FboCapture {
     void destroy();
 
     bool grab(int64_t pts, GrabResult* out);
+    bool captureToSharedD3D11(unsigned sharedGlTex, int64_t pts, GrabResult* out, int slot = 0);
+    bool d3d11DirectFlipY() const { return m_d3d11DirectFlipY; }
 
     void releaseSlot(int slot);
 
@@ -39,6 +41,9 @@ class FboCapture {
 
     void setFade(float fade) { m_fade = fade; }
     float fade() const { return m_fade; }
+
+    void setVideoTime(double seconds) { m_videoTime = seconds; }
+    double videoTime() const { return m_videoTime; }
 
     void displayPreview(float winW, float winH, bool blackOnly = false);
 
@@ -96,11 +101,18 @@ class FboCapture {
     unsigned m_vbo = 0;
     unsigned m_progY = 0;
     unsigned m_progUV = 0;
+    unsigned m_progRgba = 0;
+    unsigned m_sharedD3D11Fbos[8] = {};
+    unsigned m_sharedD3D11AttachedTex[8] = {};
+    bool m_d3d11DirectFlipY = false;
     int m_uTexY = -1;
     int m_uTexUV = -1;
+    int m_uTexRgba = -1;
     int m_uFadeY = -1;
     int m_uFadeUV = -1;
+    int m_uFadeRgba = -1;
     float m_fade = 1.0f;
+    double m_videoTime = 0.0;
 
     static constexpr int PBO_COUNT = 12;
     unsigned m_pbo[PBO_COUNT] = {};

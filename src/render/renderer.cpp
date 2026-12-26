@@ -24,6 +24,7 @@
 #include "audiocap.hpp"
 #include "hwprobe.hpp"
 #include "cuda_interop.hpp"
+#include "d3d11_interop.hpp"
 #include "../hacks/physicsbypass.hpp"
 
 #ifdef GEODE_IS_WINDOWS
@@ -31,6 +32,7 @@
 #include <dxgi.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_cuda.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #endif
 
 using namespace geode::prelude;
@@ -621,9 +623,94 @@ bool Renderer::startEncoder(const std::string& outPath) {
 
     m_usingCudaZeroCopy = false;
     m_usingCudaTextureDirect = false;
+    m_usingD3D11ZeroCopy = false;
     static constexpr int kCudaTexPoolCount = static_cast<int>(RING_SIZE) + 2;
 #ifdef GEODE_IS_WINDOWS
-    if (isNvenc && m_cudaZeroCopy) {
+    if (isNvenc && m_cudaZeroCopy && loadFfHw(m_ffDir, s_ffHw)) {
+        ret = s_ffHw.hwdevice_ctx_create(&m_hwDeviceCtx, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        if (ret >= 0 && m_hwDeviceCtx) {
+            auto* devCtx = reinterpret_cast<AVHWDeviceContext*>(m_hwDeviceCtx->data);
+            auto* d3dDev = devCtx ? reinterpret_cast<AVD3D11VADeviceContext*>(devCtx->hwctx) : nullptr;
+            if (d3dDev && d3dDev->device) {
+                UINT nv12Supp = 0;
+                d3dDev->device->CheckFormatSupport(DXGI_FORMAT_NV12, &nv12Supp);
+                skkbot2::log::info("[D3D11] device fl={:#x} devBind={:#x} devMisc={:#x} nv12Supp={:#x}",
+                    static_cast<unsigned>(d3dDev->device->GetFeatureLevel()),
+                    static_cast<unsigned>(d3dDev->BindFlags),
+                    static_cast<unsigned>(d3dDev->MiscFlags),
+                    static_cast<unsigned>(nv12Supp));
+            }
+            struct D3D11FramesAttempt {
+                const char* label;
+                int poolSize;
+                UINT bindFlags;
+            };
+            const D3D11FramesAttempt attempts[] = {
+                {"dyn+RT",    0,  D3D11_BIND_RENDER_TARGET},
+                {"arr+DEC36", 36, D3D11_BIND_DECODER},
+                {"dyn+SR",    0,  D3D11_BIND_SHADER_RESOURCE},
+            };
+            for (const auto& a : attempts) {
+                if (m_hwFramesCtx) {
+                    s_ffHw.buffer_unref(&m_hwFramesCtx);
+                    m_hwFramesCtx = nullptr;
+                }
+                m_hwFramesCtx = s_ffHw.hwframe_ctx_alloc(m_hwDeviceCtx);
+                if (!m_hwFramesCtx) break;
+                AVHWFramesContext* frames = reinterpret_cast<AVHWFramesContext*>(m_hwFramesCtx->data);
+                frames->format = AV_PIX_FMT_D3D11;
+                frames->sw_format = AV_PIX_FMT_NV12;
+                frames->width = static_cast<int>(mWidth & ~1);
+                frames->height = static_cast<int>(mHeight & ~1);
+                frames->initial_pool_size = a.poolSize;
+                if (auto* d3dFrames = reinterpret_cast<AVD3D11VAFramesContext*>(frames->hwctx)) {
+                    d3dFrames->BindFlags = a.bindFlags;
+                    d3dFrames->MiscFlags = 0;
+                }
+                ret = s_ffHw.hwframe_ctx_init(m_hwFramesCtx);
+                if (ret >= 0) {
+                    skkbot2::log::info("[D3D11] hwframe_ctx_init OK ({}, pool={}, bind={:#x})",
+                        a.label, a.poolSize, static_cast<unsigned>(a.bindFlags));
+                    break;
+                }
+                skkbot2::log::warn("[D3D11] hwframe_ctx_init failed ({}, pool={}, bind={:#x}): {}",
+                    a.label, a.poolSize, static_cast<unsigned>(a.bindFlags), ret);
+            }
+            if (ret >= 0 && m_hwFramesCtx) {
+                if (d3dDev && D3D11Interop::get().init(
+                        d3dDev->device, d3dDev->device_context,
+                        mWidth, mHeight,
+                        d3dDev->lock, d3dDev->unlock, d3dDev->lock_ctx)) {
+                    for (size_t i = 0; i < RING_SIZE + 2; ++i) {
+                        if (AVFrame* f = m_ff.av_frame_alloc()) {
+                            m_cudaFramePool.push_back(f);
+                        }
+                    }
+                    m_usingD3D11ZeroCopy = true;
+                    skkbot2::log::info("[RENDER] D3D11 Zero-Copy (WGL_NV_DX_interop2 -> HLSL NV12 -> NVENC) initialized");
+                }
+            }
+            if (!m_usingD3D11ZeroCopy) {
+                D3D11Interop::get().destroy();
+                if (m_hwFramesCtx) {
+                    s_ffHw.buffer_unref(&m_hwFramesCtx);
+                    m_hwFramesCtx = nullptr;
+                }
+                if (m_hwDeviceCtx) {
+                    s_ffHw.buffer_unref(&m_hwDeviceCtx);
+                    m_hwDeviceCtx = nullptr;
+                }
+                skkbot2::log::info("[RENDER] D3D11 Zero-Copy unavailable - falling back to CUDA Zero-Copy");
+            }
+        } else {
+            if (m_hwDeviceCtx) {
+                s_ffHw.buffer_unref(&m_hwDeviceCtx);
+                m_hwDeviceCtx = nullptr;
+            }
+        }
+    }
+
+    if (isNvenc && m_cudaZeroCopy && !m_usingD3D11ZeroCopy) {
         if (loadFfHw(m_ffDir, s_ffHw)) {
             ret = s_ffHw.hwdevice_ctx_create(&m_hwDeviceCtx, AV_HWDEVICE_TYPE_CUDA, nullptr, nullptr, 0);
             if (ret >= 0 && m_hwDeviceCtx) {
@@ -694,7 +781,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
     }
 #endif
 
-    if (!m_usingCudaTextureDirect && !mCapture.initPbos()) {
+    if (!m_usingD3D11ZeroCopy && !m_usingCudaTextureDirect && !mCapture.initPbos()) {
         m_error = "failed to initialize PBO capture buffers";
         return false;
     }
@@ -705,6 +792,11 @@ bool Renderer::startEncoder(const std::string& outPath) {
         mCtx->height = static_cast<int>(mHeight & ~1);
         if (forcePixFmt != AV_PIX_FMT_NONE) {
             mCtx->pix_fmt = forcePixFmt;
+        } else if (m_usingD3D11ZeroCopy) {
+            mCtx->pix_fmt = AV_PIX_FMT_D3D11;
+#ifdef GEODE_IS_WINDOWS
+            mCtx->hw_frames_ctx = s_ffHw.buffer_ref(m_hwFramesCtx);
+#endif
         } else if (m_usingCudaZeroCopy) {
             mCtx->pix_fmt = AV_PIX_FMT_CUDA;
 #ifdef GEODE_IS_WINDOWS
@@ -720,7 +812,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
         if (!isSvtAv1) {
             mCtx->max_b_frames = 0;
         }
-        mCtx->gop_size = mFps;
+        mCtx->gop_size = isNvenc ? (mFps * 4) : mFps;
         mCtx->bit_rate = static_cast<int64_t>(mBitrateMbps) * 1000000LL;
         if (isSvtAv1 && mCtx->bit_rate > 100000000LL) {
             mCtx->bit_rate = 100000000LL;
@@ -782,6 +874,7 @@ bool Renderer::startEncoder(const std::string& outPath) {
                 m_ff.av_dict_set(&opts, "spatial-aq", "0", 0);
                 m_ff.av_dict_set(&opts, "temporal-aq", "0", 0);
                 m_ff.av_dict_set(&opts, "b_ref_mode", "disabled", 0);
+                m_ff.av_dict_set(&opts, "surfaces", "32", 0);
                 const bool isHevc = m_encoderSel.find("hevc") != std::string::npos
                                  || m_encoderSel.find("265") != std::string::npos;
                 if (isHevc) m_ff.av_dict_set(&opts, "tier", "high", 0);
@@ -805,6 +898,24 @@ bool Renderer::startEncoder(const std::string& outPath) {
         }
 
         if (!opened) {
+            if (m_usingD3D11ZeroCopy) {
+                D3D11Interop::get().destroy();
+                for (auto* f : m_cudaFramePool) {
+                    if (f) m_ff.av_frame_free(&f);
+                }
+                m_cudaFramePool.clear();
+#ifdef GEODE_IS_WINDOWS
+                if (m_hwFramesCtx) {
+                    s_ffHw.buffer_unref(&m_hwFramesCtx);
+                    m_hwFramesCtx = nullptr;
+                }
+                if (m_hwDeviceCtx) {
+                    s_ffHw.buffer_unref(&m_hwDeviceCtx);
+                    m_hwDeviceCtx = nullptr;
+                }
+#endif
+                m_usingD3D11ZeroCopy = false;
+            }
             if (m_usingCudaZeroCopy) {
                 CudaInterop::get().destroy();
                 for (auto* f : m_cudaFramePool) {
@@ -1303,6 +1414,9 @@ void Renderer::freeEncoder() {
             if (p) m_ff.av_packet_free(&p);
         }
         m_muxPool.clear();
+    }
+    if (m_usingD3D11ZeroCopy) {
+        D3D11Interop::get().flushAndReleaseViews();
     }
     if (mCtx) {
         m_ff.avcodec_free_context(&mCtx);
@@ -1869,6 +1983,11 @@ bool Renderer::begin(PlayLayer* layer) {
         skkbot2::log::error("[RENDER] {}", m_error);
         return false;
     }
+    if (m_usingD3D11ZeroCopy) {
+        D3D11Interop::get().destroy();
+        m_usingD3D11ZeroCopy = false;
+        skkbot2::log::info("[RENDER] Deferred D3D11 Zero-Copy cleanup completed");
+    }
     if (m_usingCudaZeroCopy) {
         CudaInterop::get().destroy();
         mCapture.setCudaMode(false);
@@ -2193,8 +2312,8 @@ if (pl->m_musicPrepared) {
         const uint64_t pixels = static_cast<uint64_t>(mWidth) *
                                 static_cast<uint64_t>(mHeight);
         if (pixels <= 1920ull * 1080ull) m_batchMaxEffective = kBatchMax;
-        else if (pixels <= 2560ull * 1440ull) m_batchMaxEffective = 4;
-        else m_batchMaxEffective = 2;
+        else if (pixels <= 2560ull * 1440ull) m_batchMaxEffective = m_usingD3D11ZeroCopy ? 8 : 4;
+        else m_batchMaxEffective = m_usingD3D11ZeroCopy ? 8 : 2;
     }
     m_batchLimit = std::min(m_batchMaxEffective, m_fastRender ? kBatchMax : 3);
     m_batchFullStreak = 0;
@@ -2214,6 +2333,21 @@ if (pl->m_musicPrepared) {
     }
 #ifdef GEODE_IS_WINDOWS
     m_timerPeriodActive = (timeBeginPeriod(1) == TIMERR_NOERROR);
+    {
+        HANDLE proc = GetCurrentProcess();
+        m_savedPriorityClass = GetPriorityClass(proc);
+        if (m_savedPriorityClass != 0 &&
+            m_savedPriorityClass != ABOVE_NORMAL_PRIORITY_CLASS &&
+            m_savedPriorityClass != HIGH_PRIORITY_CLASS &&
+            m_savedPriorityClass != REALTIME_PRIORITY_CLASS) {
+            m_priorityBoosted = (SetPriorityClass(proc, ABOVE_NORMAL_PRIORITY_CLASS) != 0);
+        }
+        PROCESS_POWER_THROTTLING_STATE pts{};
+        pts.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+        pts.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+        pts.StateMask = 0;
+        m_powerThrottleDisabled = (SetProcessInformation(proc, ProcessPowerThrottling, &pts, sizeof(pts)) != 0);
+    }
 #endif
 
     m_encHeartbeatMs.store(static_cast<uint64_t>(nowS() * 1000.0), std::memory_order_release);
@@ -2285,8 +2419,77 @@ void Renderer::setPausedAnimInterval(bool paused) {
     }
 }
 
+void Renderer::commitD3D11Slot(int slot, int64_t pts, bool flipY) {
+#ifdef GEODE_IS_WINDOWS
+    if (!m_usingD3D11ZeroCopy) return;
+    AVFrame* hwFrame = nullptr;
+    {
+        std::lock_guard lk(m_qMu);
+        if (!m_cudaFramePool.empty()) {
+            hwFrame = m_cudaFramePool.back();
+            m_cudaFramePool.pop_back();
+        }
+    }
+    if (!hwFrame) {
+        hwFrame = m_ff.av_frame_alloc();
+    }
+    if (!hwFrame) return;
+    const int r = s_ffHw.hwframe_get_buffer(m_hwFramesCtx, hwFrame, 0);
+    if (r >= 0) {
+        const double copyT0 = nowS();
+        auto* tex = reinterpret_cast<ID3D11Texture2D*>(hwFrame->data[0]);
+        const unsigned int slice = static_cast<unsigned int>(reinterpret_cast<uintptr_t>(hwFrame->data[1]));
+        const bool ok = D3D11Interop::get().convertToNv12(tex, slice, flipY, slot);
+        m_encCudaCopyMs += (nowS() - copyT0) * 1e3;
+        ++m_encCudaFrames;
+        if (ok) {
+            {
+                std::unique_lock lk(m_qMu);
+                m_qCv.wait(lk, [this]() {
+                    return m_qClosed || (m_wr + 1) % RING_SIZE != m_rd;
+                });
+                if (!m_qClosed) {
+                    m_ring[m_wr] = RingEntry{nullptr, -1, false, hwFrame};
+                    m_ringPts[m_wr] = pts;
+                    m_wr = (m_wr + 1) % RING_SIZE;
+                } else {
+                    m_ff.av_frame_unref(hwFrame);
+                    m_cudaFramePool.push_back(hwFrame);
+                    return;
+                }
+            }
+            m_qCv.notify_one();
+            mCapturedFrames.fetch_add(1, std::memory_order_release);
+            if ((mCapturedFrames.load() % 120) == 0) {
+                skkbot2::log::info("[RENDER] progress: captured={} encoded={} pts={}",
+                                   mCapturedFrames.load(), mEncodedFrames.load(), pts);
+            }
+            return;
+        }
+        skkbot2::log::error("[RENDER] D3D11 HLSL NV12 convert failed");
+        m_ff.av_frame_unref(hwFrame);
+    } else {
+        static int s_d3dGetBufFailLog = 0;
+        if (s_d3dGetBufFailLog < 5) {
+            ++s_d3dGetBufFailLog;
+            skkbot2::log::warn("[RENDER] D3D11 hwframe_get_buffer failed: {}", r);
+        }
+    }
+    {
+        std::lock_guard lk(m_qMu);
+        m_cudaFramePool.push_back(hwFrame);
+    }
+#else
+    (void)slot; (void)pts; (void)flipY;
+#endif
+}
+
 void Renderer::commitSlot(const render::GrabResult& frame, int64_t pts) {
 #ifdef GEODE_IS_WINDOWS
+    if (m_usingD3D11ZeroCopy) {
+        commitD3D11Slot(0, pts, mCapture.d3d11DirectFlipY());
+        return;
+    }
     if (m_usingCudaZeroCopy) {
         const bool texDirect = m_usingCudaZeroCopy && m_usingCudaTextureDirect && frame.cudaTextureDirect;
         if (frame.slot >= 0) {
@@ -2550,7 +2753,22 @@ void Renderer::drive(GJBaseGameLayer* layer,
     m_driveCalls++;
 
     int produced = 0;
+#ifdef GEODE_IS_WINDOWS
+    m_d3d11BatchActive = false;
+    m_d3d11BatchSlot = 0;
+    m_d3d11Pending.clear();
+    if (m_usingD3D11ZeroCopy && D3D11Interop::get().poolSize() > 1) {
+        if (D3D11Interop::get().lockGlBatch()) {
+            m_d3d11BatchActive = true;
+        }
+    }
+#endif
     for (int k = 0; k < m_batchLimit; ++k) {
+#ifdef GEODE_IS_WINDOWS
+        if (m_d3d11BatchActive && m_d3d11BatchSlot >= D3D11Interop::get().poolSize()) {
+            break;
+        }
+#endif
         if (m_pendingFrame) {
             if (!onFrameDraw()) {
                 ++mBatchStopDraw;
@@ -2569,6 +2787,16 @@ void Renderer::drive(GJBaseGameLayer* layer,
         }
         ++produced;
     }
+#ifdef GEODE_IS_WINDOWS
+    if (m_d3d11BatchActive) {
+        D3D11Interop::get().unlockGlBatch();
+        m_d3d11BatchActive = false;
+        for (const auto& e : m_d3d11Pending) {
+            commitD3D11Slot(e.slot, e.pts, e.flipY);
+        }
+        m_d3d11Pending.clear();
+    }
+#endif
 
     if (produced > 0) {
         glFlush();
@@ -2616,7 +2844,7 @@ bool Renderer::driveOneFrame(GJBaseGameLayer* layer,
     auto* pl = static_cast<PlayLayer*>(layer);
     const float simDt = 1.0f / static_cast<float>(mFps);
 
-    if (ringFull() || !mCapture.hasFreeSlot()) {
+    if (ringFull() || (!m_usingD3D11ZeroCopy && !mCapture.hasFreeSlot())) {
         if (ringFull()) {
             ++mBatchStopRingFull;
         } else {
@@ -2997,10 +3225,18 @@ bool Renderer::onFrameDraw() {
     }
     fade = std::min(fade, m_pendingFadeOut);
     mCapture.setFade(fade);
+    mCapture.setVideoTime(static_cast<double>(m_pendingPts) / static_cast<double>(mFps));
 
     render::GrabResult got;
     const double g0 = nowS();
+#ifdef GEODE_IS_WINDOWS
+    const int d3dSlot = m_d3d11BatchActive ? m_d3d11BatchSlot : 0;
+    const bool grabbed = m_usingD3D11ZeroCopy
+        ? mCapture.captureToSharedD3D11(D3D11Interop::get().sharedGlTex(d3dSlot), m_pendingPts, &got, d3dSlot)
+        : mCapture.grab(m_pendingPts, &got);
+#else
     const bool grabbed = mCapture.grab(m_pendingPts, &got);
+#endif
     const int64_t gotPts = got.pts;
 
     if (!grabbed) {
@@ -3037,6 +3273,17 @@ bool Renderer::onFrameDraw() {
             "nv12Size={}",
             gotPts, m_grabMs / m_grabN, mCapture.m_nv12Size);
     }
+#ifdef GEODE_IS_WINDOWS
+    if (m_d3d11BatchActive) {
+        m_d3d11Pending.push_back(PendingD3D11Frame{d3dSlot, gotPts, mCapture.d3d11DirectFlipY()});
+        ++m_d3d11BatchSlot;
+        return true;
+    }
+    if (m_usingD3D11ZeroCopy) {
+        commitD3D11Slot(0, gotPts, mCapture.d3d11DirectFlipY());
+        return true;
+    }
+#endif
     commitSlot(got, gotPts);
     mCapturedFrames.fetch_add(1, std::memory_order_release);
     if ((mCapturedFrames.load() % 120) == 0) {
@@ -3105,6 +3352,16 @@ void Renderer::stop() {
     if (!mRecording.load()) {
         return;
     }
+#ifdef GEODE_IS_WINDOWS
+    if (m_d3d11BatchActive) {
+        D3D11Interop::get().unlockGlBatch();
+        m_d3d11BatchActive = false;
+        for (const auto& e : m_d3d11Pending) {
+            commitD3D11Slot(e.slot, e.pts, e.flipY);
+        }
+        m_d3d11Pending.clear();
+    }
+#endif
     mRecording.store(false);
     disarmMusicRestart();
 
@@ -3145,6 +3402,11 @@ void Renderer::stop() {
     }
 
     if (encJoined) {
+        if (m_usingD3D11ZeroCopy) {
+            D3D11Interop::get().destroy();
+            m_usingD3D11ZeroCopy = false;
+            skkbot2::log::info("[RENDER] D3D11 Zero-Copy resources destroyed");
+        }
         if (m_usingCudaZeroCopy) {
             CudaInterop::get().destroy();
             mCapture.setCudaMode(false);
@@ -3330,6 +3592,19 @@ void Renderer::stop() {
         director->setNextDeltaTimeZero(true);
     }
 #ifdef GEODE_IS_WINDOWS
+    if (m_powerThrottleDisabled) {
+        PROCESS_POWER_THROTTLING_STATE pts{};
+        pts.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+        pts.ControlMask = 0;
+        pts.StateMask = 0;
+        SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &pts, sizeof(pts));
+        m_powerThrottleDisabled = false;
+    }
+    if (m_priorityBoosted && m_savedPriorityClass != 0) {
+        SetPriorityClass(GetCurrentProcess(), m_savedPriorityClass);
+        m_priorityBoosted = false;
+        m_savedPriorityClass = 0;
+    }
     if (m_timerPeriodActive) {
         timeEndPeriod(1);
         m_timerPeriodActive = false;

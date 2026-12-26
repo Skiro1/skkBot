@@ -1,4 +1,8 @@
 #include "capture.hpp"
+#include "reshade.hpp"
+#ifdef GEODE_IS_WINDOWS
+#include "d3d11_interop.hpp"
+#endif
 
 #include <Geode/Geode.hpp>
 #include <Geode/cocos/shaders/ccGLStateCache.h>
@@ -58,6 +62,18 @@ void main() {
 }
 )";
 
+static const char* kFragRgbaFade = R"(#version 130
+precision highp float;
+in vec2 v_texCoord;
+out vec4 fragColor;
+uniform sampler2D u_texture;
+uniform float u_fade;
+void main() {
+    vec3 rgb = texture2D(u_texture, v_texCoord).rgb * u_fade;
+    fragColor = vec4(rgb, 1.0);
+}
+)";
+
 static GLuint compileShader(GLenum type, const char* src) {
     GLuint sh = glCreateShader(type);
     glShaderSource(sh, 1, &src, nullptr);
@@ -107,13 +123,16 @@ static GLuint linkProgram(const char* frag) {
 bool FboCapture::initShaders() {
     m_progY = linkProgram(kFragY);
     m_progUV = linkProgram(kFragUV);
-    if (!m_progY || !m_progUV) {
+    m_progRgba = linkProgram(kFragRgbaFade);
+    if (!m_progY || !m_progUV || !m_progRgba) {
         return false;
     }
     m_uTexY = glGetUniformLocation(m_progY, "u_texture");
     m_uTexUV = glGetUniformLocation(m_progUV, "u_texture");
+    m_uTexRgba = glGetUniformLocation(m_progRgba, "u_texture");
     m_uFadeY = glGetUniformLocation(m_progY, "u_fade");
     m_uFadeUV = glGetUniformLocation(m_progUV, "u_fade");
+    m_uFadeRgba = glGetUniformLocation(m_progRgba, "u_fade");
 
     float vertices[] = {
         -1.0f, -1.0f, 0.0f, 0.0f,
@@ -329,6 +348,17 @@ void FboCapture::destroy() {
         glDeleteProgram(m_progUV);
         m_progUV = 0;
     }
+    if (m_progRgba) {
+        glDeleteProgram(m_progRgba);
+        m_progRgba = 0;
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (m_sharedD3D11Fbos[i]) {
+            glDeleteFramebuffers(1, &m_sharedD3D11Fbos[i]);
+            m_sharedD3D11Fbos[i] = 0;
+        }
+        m_sharedD3D11AttachedTex[i] = 0;
+    }
     for (int i = 0; i < PBO_COUNT; i++) {
         if (m_pbo[i]) {
             if (m_mapped[i]) {
@@ -441,7 +471,9 @@ static void renderSceneInto(unsigned w, unsigned h, GLuint fbo) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     const double visitT0 = nowCapture();
+    reshade::beginVideoSceneCapture();
     scene->visit();
+    reshade::endVideoSceneCapture();
     g_lastVisitMs = (nowCapture() - visitT0) * 1e3;
     glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
@@ -497,7 +529,21 @@ void FboCapture::issueReadback(int64_t pts, int texSlot) {
         m_seq[slot] = m_issued;
     }
 
-    renderSceneInto(m_width, m_height, m_sceneFbo);
+    const auto& rsCfg = reshade::config();
+    const bool rsExclude = rsCfg.excludePlayer && reshade::anyVideoEffect(rsCfg);
+    unsigned auxFbo = 0, auxTex = 0;
+    bool auxOk = false;
+    if (rsExclude) {
+        auxOk = reshade::ensureAuxTarget(m_width, m_height, &auxFbo, &auxTex);
+    }
+    if (rsExclude && auxOk) {
+        renderSceneInto(m_width, m_height, auxFbo);
+        const int hiddenMask = reshade::hidePlayers();
+        renderSceneInto(m_width, m_height, m_sceneFbo);
+        reshade::restorePlayers(hiddenMask);
+    } else {
+        renderSceneInto(m_width, m_height, m_sceneFbo);
+    }
     m_visitMs += g_lastVisitMs;
     m_visitN++;
     static bool logged = false;
@@ -508,6 +554,14 @@ void FboCapture::issueReadback(int64_t pts, int texSlot) {
                 "[RENDER] scene visit() leaves GL error {:#x} pending (startup check)",
                 static_cast<unsigned>(e));
         }
+    }
+
+    const bool rsFullScene = rsExclude && auxOk;
+    const bool rsOk = reshade::processVideo(
+        m_sceneTex, m_sceneTex, m_sceneFbo, m_width, m_height, m_videoTime,
+        rsFullScene ? auxTex : 0);
+    if (rsFullScene && !rsOk) {
+        renderSceneInto(m_width, m_height, m_sceneFbo);
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, targetYFbo);
@@ -768,6 +822,126 @@ void FboCapture::unmapReturnedSlots() {
         }
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+}
+
+bool FboCapture::captureToSharedD3D11(unsigned sharedGlTex, int64_t pts, GrabResult* out, int slot) {
+#ifdef GEODE_IS_WINDOWS
+    if (!m_sceneFbo || !sharedGlTex || !m_progRgba) return false;
+    if (slot < 0 || slot >= 8) slot = 0;
+
+    GLint prevFbo = 0;
+    GLint prevViewport[4] = {};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv(GL_VIEWPORT, prevViewport);
+
+    const auto& rsCfg = reshade::config();
+    const bool rsActive = reshade::anyVideoEffect(rsCfg);
+    const bool canDirect = !rsActive && m_fade >= 0.9999f;
+    const bool batchLocked = D3D11Interop::get().isGlBatchLocked();
+
+    if (!m_sharedD3D11Fbos[slot]) {
+        glGenFramebuffers(1, &m_sharedD3D11Fbos[slot]);
+        m_sharedD3D11AttachedTex[slot] = 0;
+    }
+
+    if (canDirect) {
+        if (!batchLocked && !D3D11Interop::get().lockGl(slot)) {
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+            return false;
+        }
+        if (m_sharedD3D11AttachedTex[slot] != sharedGlTex) {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_sharedD3D11Fbos[slot]);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   sharedGlTex, 0);
+            m_sharedD3D11AttachedTex[slot] = sharedGlTex;
+        }
+        renderSceneInto(m_width, m_height, m_sharedD3D11Fbos[slot]);
+        m_visitMs += g_lastVisitMs;
+        m_visitN++;
+        if (!batchLocked) D3D11Interop::get().unlockGl(slot);
+        m_d3d11DirectFlipY = true;
+    } else {
+        m_d3d11DirectFlipY = false;
+        const bool rsExclude = rsCfg.excludePlayer && rsActive;
+        unsigned auxFbo = 0, auxTex = 0;
+        bool auxOk = false;
+        if (rsExclude) {
+            auxOk = reshade::ensureAuxTarget(m_width, m_height, &auxFbo, &auxTex);
+        }
+        if (rsExclude && auxOk) {
+            renderSceneInto(m_width, m_height, auxFbo);
+            const int hiddenMask = reshade::hidePlayers();
+            renderSceneInto(m_width, m_height, m_sceneFbo);
+            reshade::restorePlayers(hiddenMask);
+        } else {
+            renderSceneInto(m_width, m_height, m_sceneFbo);
+        }
+        m_visitMs += g_lastVisitMs;
+        m_visitN++;
+
+        const bool rsFullScene = rsExclude && auxOk;
+        const bool rsOk = reshade::processVideo(
+            m_sceneTex, m_sceneTex, m_sceneFbo, m_width, m_height, m_videoTime,
+            rsFullScene ? auxTex : 0);
+        if (rsFullScene && !rsOk) {
+            renderSceneInto(m_width, m_height, m_sceneFbo);
+        }
+
+        if (!batchLocked && !D3D11Interop::get().lockGl(slot)) {
+            glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+            glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+            return false;
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, m_sharedD3D11Fbos[slot]);
+        if (m_sharedD3D11AttachedTex[slot] != sharedGlTex) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   sharedGlTex, 0);
+            m_sharedD3D11AttachedTex[slot] = sharedGlTex;
+        }
+        glViewport(0, 0, static_cast<GLsizei>(m_width), static_cast<GLsizei>(m_height));
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glUseProgram(m_progRgba);
+        glUniform1f(m_uFadeRgba, m_fade);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, m_sceneTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glUniform1i(m_uTexRgba, 1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindVertexArray(m_vao);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+        glBindVertexArray(0);
+
+        if (!batchLocked) D3D11Interop::get().unlockGl(slot);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, prevFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFbo);
+    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_BLEND);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+    ccGLInvalidateStateCache();
+
+    if (out) {
+        *out = GrabResult{};
+        out->slot = -1;
+        out->pts = pts;
+    }
+    return true;
+#else
+    (void)sharedGlTex; (void)pts; (void)out;
+    return false;
+#endif
 }
 
 bool FboCapture::grab(int64_t pts, GrabResult* out) {

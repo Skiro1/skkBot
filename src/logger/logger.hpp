@@ -1,12 +1,15 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <exception>
 #include <fmt/format.h>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 
 namespace skkbot2 {
 
@@ -83,9 +86,18 @@ private:
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;
 
+    struct LogEntry {
+        Level level;
+        std::string text;
+        bool writeFile;
+        SessionMode session;
+    };
+
+    void ensureWriterStarted();
+    void writerLoop();
     void openLogFile();
     void log(Level level, const std::string& msg);
-    std::ofstream* selectLogFile();
+    std::ofstream* selectLogFile(SessionMode session);
     Level m_level;
     bool m_fileLogging;
     bool m_splitFiles;
@@ -94,6 +106,17 @@ private:
     std::ofstream m_fileRecord;
     std::ofstream m_filePlay;
     std::mutex m_mutex;
+
+    std::mutex m_queueMu;
+    std::condition_variable m_cv;
+    std::deque<LogEntry> m_queue;
+    std::thread m_writer;
+    bool m_writerStarted = false;
+    bool m_stop = false;
+    bool m_flushRequested = false;
+    uint64_t m_enqueuedSeq = 0;
+    uint64_t m_flushedSeq = 0;
+    std::condition_variable m_flushCv;
 };
 
 }

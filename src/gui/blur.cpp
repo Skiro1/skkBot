@@ -419,7 +419,10 @@ void captureSnapshot() {
     const int fbH = viewport[3];
     if (fbW <= 0 || fbH <= 0) return;
 
+    GLint previousActiveTexture = GL_TEXTURE0;
     GLint previousTexture = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
 
     glBindTexture(GL_TEXTURE_2D, g_snapshot);
@@ -433,6 +436,7 @@ void captureSnapshot() {
     g_snapH = fbH;
 
     glBindTexture(GL_TEXTURE_2D, (GLuint)previousTexture);
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
 }
 
 void renderRegion(const ImDrawList*, const ImDrawCmd* cmd) {
@@ -475,7 +479,12 @@ void renderRegion(const ImDrawList*, const ImDrawCmd* cmd) {
 
     if (pw <= 2 || ph <= 2) return;
 
-    GLint previousTexture = 0;
+    struct Attr0State {
+        GLint enabled = 0, buffer = 0, size = 4, stride = 0, type = GL_FLOAT, normalized = 0;
+        void* pointer = nullptr;
+    };
+
+    GLint previousTextures[2] = {0, 0};
     GLint previousProgram = 0;
     GLint previousArray   = 0;
     GLint previousVao     = 0;
@@ -484,9 +493,14 @@ void renderRegion(const ImDrawList*, const ImDrawCmd* cmd) {
     GLint previousBlendDstRGB   = GL_ONE_MINUS_SRC_ALPHA;
     GLint previousBlendSrcAlpha = GL_SRC_ALPHA;
     GLint previousBlendDstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+    Attr0State previousVao0Attr[3];
 
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+    for (int i = 0; i < 2; ++i) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTextures[i]);
+    }
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
     glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousArray);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
@@ -495,15 +509,31 @@ void renderRegion(const ImDrawList*, const ImDrawCmd* cmd) {
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &previousBlendSrcAlpha);
     glGetIntegerv(GL_BLEND_DST_ALPHA, &previousBlendDstAlpha);
 
+    const GLboolean previousBlend   = glIsEnabled(GL_BLEND);
+    const GLboolean previousDepth   = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean previousCull    = glIsEnabled(GL_CULL_FACE);
     const GLboolean previousScissor = glIsEnabled(GL_SCISSOR_TEST);
 
+    ccGLBindVAO(0);
     glBindVertexArray(0);
+    for (int i = 0; i < 3; ++i) {
+        auto& a = previousVao0Attr[i];
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &a.enabled);
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &a.buffer);
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_SIZE, &a.size);
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &a.stride);
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_TYPE, &a.type);
+        glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &a.normalized);
+        glGetVertexAttribPointerv(i, GL_VERTEX_ATTRIB_ARRAY_POINTER, &a.pointer);
+    }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, g_texture);
 
-    ccGLEnableVertexAttribs(kCCVertexAttribFlag_Position | kCCVertexAttribFlag_TexCoords);
+    glEnableVertexAttribArray(kCCVertexAttrib_Position);
+    glEnableVertexAttribArray(kCCVertexAttrib_TexCoords);
+    glDisableVertexAttribArray(kCCVertexAttrib_Color);
 
     const GLfloat coords[8] = {
         0.f, 0.f,
@@ -681,19 +711,38 @@ void renderRegion(const ImDrawList*, const ImDrawCmd* cmd) {
         curH = nextH;
     }
 
-    glActiveTexture(previousActiveTexture);
-    glBindTexture(GL_TEXTURE_2D, (GLuint)previousTexture);
+    for (int i = 0; i < 3; ++i) {
+        const auto& a = previousVao0Attr[i];
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(a.buffer));
+        glVertexAttribPointer(i, a.size, static_cast<GLenum>(a.type),
+                              static_cast<GLboolean>(a.normalized), a.stride, a.pointer);
+        if (a.enabled == GL_TRUE) glEnableVertexAttribArray(i);
+        else glDisableVertexAttribArray(i);
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        ccGLBindTexture2DN(static_cast<GLuint>(i), static_cast<GLuint>(previousTextures[i]));
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTextures[i]));
+    }
+    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
     glBindBuffer(GL_ARRAY_BUFFER, (GLuint)previousArray);
+    ccGLBindVAO(static_cast<GLuint>(previousVao));
     glBindVertexArray((GLuint)previousVao);
+    ccGLUseProgram(static_cast<GLuint>(previousProgram));
     glUseProgram((GLuint)previousProgram);
 
+    ccGLBlendFunc(static_cast<GLenum>(previousBlendSrcRGB),
+                  static_cast<GLenum>(previousBlendDstRGB));
     glBlendFuncSeparate(static_cast<GLenum>(previousBlendSrcRGB),
                         static_cast<GLenum>(previousBlendDstRGB),
                         static_cast<GLenum>(previousBlendSrcAlpha),
                         static_cast<GLenum>(previousBlendDstAlpha));
 
-    if (previousScissor)
-        glEnable(GL_SCISSOR_TEST);
+    if (previousBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    if (previousDepth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (previousCull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (previousScissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
 }
 
 }
