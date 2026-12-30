@@ -12,7 +12,7 @@ struct Settings {
     bool enabled = false;
     bool performance = true;
     bool noCollisions = false;
-    int iterations = 150;
+    int iterations = 250;
     int stepMultiplier = 1;
     float tps = 240.0f;
     cocos2d::ccColor4F jumpColor = {0.91f, 0.00f, 1.00f, 1.00f};

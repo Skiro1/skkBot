@@ -39,7 +39,7 @@ static const FxMeta kMeta[kFxCount] = {
                      {"Contrast", -1.f, 1.f, 0.01f, 0.f, ""},
                      {"Saturation", -1.f, 1.f, 0.01f, 0.f, ""},
                      {"Temperature", -0.25f, 0.25f, 0.005f, 0.f, ""}},
-                    "LUT preset", 5, {"Vibrant", "Teal & Orange", "Warm Film", "Cool Night", "Pastel"}},
+                    "LUT preset", 6, {"Vibrant", "Teal & Orange", "Warm Film", "Cool Night", "Pastel", "Neutral"}},
      {"Vignette", "COLOR", 1, {{"Strength", 0.f, 1.f, 0.01f, 0.4f, ""}}, nullptr, 0, {}},
      {"Film Grain", "FILM", 1, {{"Strength", 0.f, 1.f, 0.01f, 0.45f, ""}}, nullptr, 0, {}},
      {"Chromatic Aberration", "LENS", 1,
@@ -182,6 +182,11 @@ void loadSettings() {
     c.applyLive = mod->getSavedValue<bool>("gui_reshade_live", true);
     c.globalScene = mod->getSavedValue<bool>("gui_reshade_globalscene", false);
     c.excludePlayer = mod->getSavedValue<bool>("gui_reshade_excludeplayer", false);
+    c.strength = std::clamp(mod->getSavedValue<float>("gui_reshade_strength", 1.0f), 0.0f, 1.0f);
+    c.compare = mod->getSavedValue<bool>("gui_reshade_compare", false);
+    c.comparePos = std::clamp(mod->getSavedValue<float>("gui_reshade_comparepos", 0.5f), 0.05f, 0.95f);
+    c.compareShape = std::clamp(mod->getSavedValue<int>("gui_reshade_compareshape", 0), 0, 3);
+    c.compareAngle = std::clamp(mod->getSavedValue<float>("gui_reshade_compareangle", 0.0f), -180.0f, 180.0f);
     c.aa = std::clamp(mod->getSavedValue<int>("gui_reshade_aa", 0), 0, 3);
     for (int i = 0; i < kFxCount; ++i) {
         const FxMeta& m = kMeta[i];
@@ -220,6 +225,11 @@ void saveSettings() {
     mod->setSavedValue("gui_reshade_live", c.applyLive);
     mod->setSavedValue("gui_reshade_globalscene", c.globalScene);
     mod->setSavedValue("gui_reshade_excludeplayer", c.excludePlayer);
+    mod->setSavedValue("gui_reshade_strength", c.strength);
+    mod->setSavedValue("gui_reshade_compare", c.compare);
+    mod->setSavedValue("gui_reshade_comparepos", c.comparePos);
+    mod->setSavedValue("gui_reshade_compareshape", c.compareShape);
+    mod->setSavedValue("gui_reshade_compareangle", c.compareAngle);
     mod->setSavedValue("gui_reshade_aa", c.aa);
     for (int i = 0; i < kFxCount; ++i) {
         const FxMeta& m = kMeta[i];
@@ -388,8 +398,8 @@ static const char* kProfileDescs[kProfileCount] = {
     "Crisp anime: SMAA High, CAS, vibrant grade, Fake HDR, butter lift and bloom.",
     "Liminal found-footage: thick fog, VHS, grain, muted warm tint and vignette.",
     "Matrix digital rain: falling green glyphs, CRT scanlines and crisp glow.",
-    "Clean YouTube showcase: SMAA High, CAS, soft Dual Kawase bloom, Fake HDR and halation.",
-    "Maximum-quality offline showcase: SMAA Ultra, crisp CAS, bloom, Fake HDR and halation."
+    "Faithful YouTube showcase: SMAA High, light CAS, subtle high-threshold bloom and micro color polish.",
+    "Faithful 4K offline showcase: SMAA Ultra, clean CAS, subtle high-threshold bloom and micro color polish."
 };
 
 const char* profileName(Profile p) {
@@ -452,113 +462,106 @@ void applyProfile(Profile p) {
     switch (p) {
         case Profile::Natural: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.28f);
-            setFx(Fx::Bloom, 0.76f, 0.16f, 6.5f);
-            setFx(Fx::FakeHdr, 0.14f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.04f, 0.06f, 0.0f);
-            cg.mode = 0;
+            setFx(Fx::Cas, 0.20f);
+            setFx(Fx::Bloom, 0.80f, 0.12f, 6.0f);
+            setFx(Fx::FakeHdr, 0.10f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.04f, 0.05f, 0.0f);
+            cg.mode = 5;
             break;
         }
         case Profile::Cyberpunk: {
-            setFx(Fx::Cas, 0.38f);
-            setFx(Fx::Bloom, 0.48f, 0.54f, 9.0f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.14f, 0.20f, -0.03f);
+            setFx(Fx::Cas, 0.30f);
+            setFx(Fx::Bloom, 0.56f, 0.34f, 8.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.10f, 0.16f, -0.03f);
             cg.mode = 1;
-            setFx(Fx::FakeHdr, 0.32f);
-            setFx(Fx::Halation, 0.40f);
-            setFx(Fx::AnamorphicStreak, 0.42f);
-            enableGroup(Group::Stylize, kStylizeNeon);
-            setFx(Fx::Neon, 0.28f);
+            setFx(Fx::FakeHdr, 0.18f);
+            setFx(Fx::Halation, 0.28f);
+            setFx(Fx::AnamorphicStreak, 0.30f);
             enableGroup(Group::Distort, kDistortAberration);
-            setFx(Fx::ChromaticAberration, 0.0040f);
+            setFx(Fx::ChromaticAberration, 0.0028f);
             break;
         }
         case Profile::Retro: {
-            setFx(Fx::Cas, 0.24f);
-            setFx(Fx::Bloom, 0.62f, 0.28f, 7.5f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.08f, 0.06f, 0.03f);
+            setFx(Fx::Cas, 0.18f);
+            setFx(Fx::Bloom, 0.64f, 0.24f, 7.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.06f, 0.04f, 0.03f);
             cg.mode = 2;
-            setFx(Fx::Halation, 0.34f);
             enableGroup(Group::Retro, kRetroCrt);
             enableGroup(Group::Film, kFilmGrain);
-            setFx(Fx::FilmGrain, 0.26f);
+            setFx(Fx::FilmGrain, 0.18f);
             break;
         }
         case Profile::Cinema: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.32f);
-            setFx(Fx::Bloom, 0.68f, 0.22f, 8.0f);
-            setFx(Fx::CinematicLut, 0.84f);
-            setFx(Fx::FakeHdr, 0.24f);
-            setFx(Fx::Halation, 0.36f);
-            setFx(Fx::AnamorphicStreak, 0.34f);
+            setFx(Fx::Cas, 0.26f);
+            setFx(Fx::Bloom, 0.70f, 0.18f, 7.5f);
+            setFx(Fx::CinematicLut, 0.72f);
+            setFx(Fx::FakeHdr, 0.14f);
+            setFx(Fx::Halation, 0.26f);
             enableGroup(Group::Film, kFilmGrain);
-            setFx(Fx::FilmGrain, 0.20f);
+            setFx(Fx::FilmGrain, 0.18f);
             enableGroup(Group::Light, kLightLensFlare);
-            setFx(Fx::LensFlare, 0.22f);
+            setFx(Fx::LensFlare, 0.24f);
             enableGroup(Group::Blur, kBlurDepthFocus);
-            setFx(Fx::DepthFocus, 0.14f);
-            setFx(Fx::Vignette, 0.24f);
+            setFx(Fx::DepthFocus, 0.12f);
+            setFx(Fx::Vignette, 0.26f);
             break;
         }
         case Profile::Dreamscape: {
             setFx(Fx::Cas, 0.16f);
-            setFx(Fx::Bloom, 0.48f, 0.56f, 10.0f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.03f, -0.06f, 0.08f, 0.01f);
+            setFx(Fx::Bloom, 0.54f, 0.40f, 9.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.02f, -0.04f, 0.06f, 0.01f);
             cg.mode = 4;
-            setFx(Fx::Fog, 0.20f);
+            setFx(Fx::Fog, 0.18f);
             enableGroup(Group::Light, kLightAurora);
-            setFx(Fx::Aurora, 0.58f);
+            setFx(Fx::Aurora, 0.52f);
             enableGroup(Group::Distort, kDistortParallax);
-            setFx(Fx::Parallax, 0.12f);
+            setFx(Fx::Parallax, 0.08f);
             break;
         }
         case Profile::Comic: {
-            FxState& cg = setFx(Fx::ColorGrade, 0.02f, 0.18f, 0.28f, 0.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.01f, 0.08f, 0.12f, 0.0f);
             cg.mode = 0;
-            setFx(Fx::FakeHdr, 0.24f);
             enableGroup(Group::Stylize, kStylizeCartoon);
-            setFx(Fx::Cartoon, 0.72f);
+            setFx(Fx::Cartoon, 0.68f);
             enableGroup(Group::Distort, kDistortAberration);
             setFx(Fx::ChromaticAberration, 0.0018f);
-            setFx(Fx::Vignette, 0.20f);
+            setFx(Fx::Vignette, 0.18f);
             break;
         }
         case Profile::Noir: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.46f);
-            setFx(Fx::Bloom, 0.72f, 0.20f, 7.0f);
-            FxState& cg = setFx(Fx::ColorGrade, -0.04f, 0.28f, 0.0f, 0.0f);
-            cg.mode = 3;
-            setFx(Fx::FakeHdr, 0.30f);
+            setFx(Fx::Cas, 0.34f);
+            setFx(Fx::Bloom, 0.74f, 0.18f, 7.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.01f, 0.14f, 0.0f, 0.0f);
+            cg.mode = 5;
+            setFx(Fx::FakeHdr, 0.14f);
             enableGroup(Group::Stylize, kStylizeGrayscale);
             enableGroup(Group::Film, kFilmGrain);
-            setFx(Fx::FilmGrain, 0.36f);
-            setFx(Fx::Vignette, 0.38f);
+            setFx(Fx::FilmGrain, 0.28f);
+            setFx(Fx::Vignette, 0.34f);
             break;
         }
         case Profile::Arcade: {
-            setFx(Fx::Bloom, 0.54f, 0.44f, 6.5f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.16f, 0.24f, 0.0f);
+            setFx(Fx::Bloom, 0.60f, 0.28f, 5.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.08f, 0.14f, 0.0f);
             cg.mode = 0;
-            setFx(Fx::Halation, 0.24f);
+            setFx(Fx::Halation, 0.12f);
             enableGroup(Group::Retro, kRetroPixelate);
-            enableGroup(Group::Stylize, kStylizeNeon);
-            setFx(Fx::Neon, 0.48f);
             c.aa = 0;
             break;
         }
         case Profile::Ethereal: {
             setFx(Fx::Cas, 0.18f);
-            setFx(Fx::Bloom, 0.48f, 0.54f, 10.0f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.03f, -0.05f, 0.05f, 0.01f);
+            setFx(Fx::Bloom, 0.54f, 0.40f, 9.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.02f, -0.04f, 0.05f, 0.01f);
             cg.mode = 4;
-            setFx(Fx::Fog, 0.30f);
-            setFx(Fx::Halation, 0.22f);
+            setFx(Fx::Fog, 0.22f);
+            setFx(Fx::Halation, 0.16f);
             enableGroup(Group::Blur, kBlurDepthFocus);
-            setFx(Fx::DepthFocus, 0.20f);
+            setFx(Fx::DepthFocus, 0.14f);
             enableGroup(Group::Film, kFilmDust);
-            setFx(Fx::DustFilm, 0.32f);
+            setFx(Fx::DustFilm, 0.22f);
             break;
         }
         case Profile::Glitch: {
@@ -569,127 +572,117 @@ void applyProfile(Profile p) {
             enableGroup(Group::Distort, kDistortAberration);
             setFx(Fx::ChromaticAberration, 0.0042f);
             enableGroup(Group::Film, kFilmGrain);
-            setFx(Fx::FilmGrain, 0.30f);
+            setFx(Fx::FilmGrain, 0.16f);
             break;
         }
         case Profile::Rtx: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.50f);
-            setFx(Fx::Bloom, 0.60f, 0.34f, 8.5f);
-            setFx(Fx::CinematicLut, 0.72f);
-            setFx(Fx::FakeHdr, 0.40f);
-            setFx(Fx::AnamorphicStreak, 0.32f);
+            setFx(Fx::Cas, 0.32f);
+            setFx(Fx::Bloom, 0.64f, 0.26f, 8.0f);
+            setFx(Fx::CinematicLut, 0.58f);
+            setFx(Fx::FakeHdr, 0.22f);
+            setFx(Fx::AnamorphicStreak, 0.26f);
             enableGroup(Group::Light, kLightGodRays);
-            setFx(Fx::GodRays, 0.36f);
+            setFx(Fx::GodRays, 0.32f);
             enableGroup(Group::Blur, kBlurDepthFocus);
-            setFx(Fx::DepthFocus, 0.10f);
+            setFx(Fx::DepthFocus, 0.08f);
             enableGroup(Group::Distort, kDistortAberration);
             setFx(Fx::ChromaticAberration, 0.0014f);
             break;
         }
         case Profile::Nostalgic: {
-            setFx(Fx::Cas, 0.20f);
-            setFx(Fx::Bloom, 0.64f, 0.24f, 8.5f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.02f, -0.04f, -0.14f, 0.05f);
+            setFx(Fx::Cas, 0.18f);
+            setFx(Fx::Bloom, 0.66f, 0.20f, 8.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.02f, -0.02f, -0.10f, 0.04f);
             cg.mode = 2;
-            setFx(Fx::Fog, 0.12f);
-            setFx(Fx::Halation, 0.38f);
+            setFx(Fx::Fog, 0.10f);
+            setFx(Fx::Halation, 0.28f);
             enableGroup(Group::Retro, kRetroVhs);
             enableGroup(Group::Film, kFilmPolaroid);
-            setFx(Fx::Polaroid, 0.58f);
-            setFx(Fx::Vignette, 0.24f);
+            setFx(Fx::Polaroid, 0.48f);
             break;
         }
         case Profile::DeepWater: {
-            setFx(Fx::Cas, 0.28f);
-            setFx(Fx::Bloom, 0.58f, 0.26f, 8.5f);
-            setFx(Fx::CinematicLut, 0.56f);
-            setFx(Fx::Fog, 0.26f);
+            setFx(Fx::Cas, 0.24f);
+            setFx(Fx::Bloom, 0.62f, 0.22f, 8.0f);
+            setFx(Fx::CinematicLut, 0.48f);
+            setFx(Fx::Fog, 0.20f);
             enableGroup(Group::Light, kLightCaustics);
-            setFx(Fx::Caustics, 0.68f);
+            setFx(Fx::Caustics, 0.58f);
             enableGroup(Group::Distort, kDistortRaindrop);
-            setFx(Fx::Raindrop, 0.38f);
+            setFx(Fx::Raindrop, 0.28f);
             enableGroup(Group::Blur, kBlurRadial);
-            setFx(Fx::RadialBlur, 0.003f);
+            setFx(Fx::RadialBlur, 0.0018f);
             break;
         }
         case Profile::Sunset: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.26f);
-            setFx(Fx::Bloom, 0.60f, 0.30f, 8.5f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.01f, 0.05f, 0.10f, 0.07f);
-            cg.mode = 2;
-            setFx(Fx::Fog, 0.18f);
-            setFx(Fx::Halation, 0.44f);
+            setFx(Fx::Cas, 0.24f);
+            setFx(Fx::Bloom, 0.66f, 0.22f, 8.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.04f, 0.06f, 0.03f);
+            cg.mode = 5;
+            setFx(Fx::Fog, 0.15f);
+            setFx(Fx::Halation, 0.30f);
             enableGroup(Group::Light, kLightSunset);
-            setFx(Fx::Sunset, 0.62f);
-            setFx(Fx::Vignette, 0.20f);
+            setFx(Fx::Sunset, 0.58f);
+            setFx(Fx::Vignette, 0.18f);
             break;
         }
         case Profile::Synthwave: {
-            setFx(Fx::Cas, 0.30f);
-            setFx(Fx::Bloom, 0.48f, 0.50f, 9.0f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.12f, 0.26f, -0.05f);
+            setFx(Fx::Cas, 0.22f);
+            setFx(Fx::Bloom, 0.54f, 0.38f, 8.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.08f, 0.20f, -0.05f);
             cg.mode = 1;
-            setFx(Fx::Halation, 0.34f);
-            setFx(Fx::AnamorphicStreak, 0.40f);
-            enableGroup(Group::Stylize, kStylizeNeon);
-            setFx(Fx::Neon, 0.36f);
+            setFx(Fx::AnamorphicStreak, 0.34f);
             enableGroup(Group::Retro, kRetroCrt);
             enableGroup(Group::Distort, kDistortAberration);
-            setFx(Fx::ChromaticAberration, 0.0034f);
+            setFx(Fx::ChromaticAberration, 0.0026f);
             break;
         }
         case Profile::Anime: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.44f);
-            setFx(Fx::Bloom, 0.58f, 0.30f, 8.5f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.02f, 0.10f, 0.18f, 0.01f);
+            setFx(Fx::Cas, 0.32f);
+            setFx(Fx::Bloom, 0.64f, 0.24f, 8.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.01f, 0.04f, 0.08f, 0.01f);
             cg.mode = 0;
-            setFx(Fx::FakeHdr, 0.22f);
-            setFx(Fx::Halation, 0.20f);
-            enableGroup(Group::Stylize, kStylizeButter);
-            setFx(Fx::Butter, 0.34f);
+            setFx(Fx::FakeHdr, 0.14f);
+            setFx(Fx::Halation, 0.18f);
             break;
         }
         case Profile::Liminal: {
-            setFx(Fx::Bloom, 0.66f, 0.22f, 7.5f);
-            FxState& cg = setFx(Fx::ColorGrade, -0.01f, -0.06f, -0.28f, 0.07f);
+            setFx(Fx::Bloom, 0.66f, 0.20f, 7.5f);
+            FxState& cg = setFx(Fx::ColorGrade, -0.01f, -0.04f, -0.28f, 0.06f);
             cg.mode = 2;
-            setFx(Fx::Fog, 0.40f);
+            setFx(Fx::Fog, 0.36f);
             enableGroup(Group::Retro, kRetroVhs);
             enableGroup(Group::Film, kFilmGrain);
-            setFx(Fx::FilmGrain, 0.34f);
-            setFx(Fx::Vignette, 0.34f);
+            setFx(Fx::FilmGrain, 0.18f);
+            setFx(Fx::Vignette, 0.30f);
             break;
         }
         case Profile::Matrix: {
-            setFx(Fx::Cas, 0.28f);
-            setFx(Fx::Bloom, 0.56f, 0.38f, 7.5f);
+            setFx(Fx::Cas, 0.14f);
+            setFx(Fx::Bloom, 0.58f, 0.34f, 7.5f);
             enableGroup(Group::Stylize, kStylizeMatrixRain);
-            setFx(Fx::MatrixRain, 0.88f);
+            setFx(Fx::MatrixRain, 0.85f);
             enableGroup(Group::Retro, kRetroCrt);
             c.aa = 0;
             break;
         }
         case Profile::Showcase: {
             c.aa = 2;
-            setFx(Fx::Cas, 0.38f);
-            setFx(Fx::Bloom, 0.68f, 0.22f, 8.0f);
-            setFx(Fx::FakeHdr, 0.18f);
-            setFx(Fx::Halation, 0.18f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.06f, 0.10f, 0.0f);
-            cg.mode = 0;
+            setFx(Fx::Cas, 0.18f);
+            setFx(Fx::Bloom, 0.86f, 0.09f, 5.5f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.02f, 0.03f, 0.0f);
+            cg.mode = 5;
             break;
         }
         case Profile::Showcase4k: {
             c.aa = 3;
-            setFx(Fx::Cas, 0.42f);
-            setFx(Fx::Bloom, 0.66f, 0.24f, 8.5f);
-            setFx(Fx::FakeHdr, 0.20f);
-            setFx(Fx::Halation, 0.20f);
-            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.07f, 0.12f, 0.0f);
-            cg.mode = 0;
+            setFx(Fx::Cas, 0.22f);
+            setFx(Fx::Bloom, 0.88f, 0.08f, 6.0f);
+            FxState& cg = setFx(Fx::ColorGrade, 0.0f, 0.02f, 0.04f, 0.0f);
+            cg.mode = 5;
             break;
         }
         default:
@@ -873,6 +866,7 @@ enum class Prog : int {
     MatrixRain,
     Cartoon,
     OverlayExclude,
+    CompareMix,
     Count
 };
 
@@ -888,6 +882,7 @@ static const char* kProgNames[kProgCount] = {
     "Ambient", "Motion Blur", "Color Grade", "Butter Camera", "Raindrop",
     "Film Polaroid", "Fog", "Dust Film", "Halation", "Anamorphic Streak",
     "Caustics", "Speed Lines", "Matrix Rain", "Cartoon", "Exclude Player",
+    "Compare Mix",
 };
 
 static const char* kProgSources[kProgCount] = {
@@ -904,7 +899,7 @@ static const char* kProgSources[kProgCount] = {
     shaders::kFilmPolaroid, shaders::kFog, shaders::kDustFilm,
     shaders::kHalation, shaders::kAnamorphicStreak, shaders::kCaustics,
     shaders::kSpeedLines, shaders::kMatrixRain, shaders::kCartoon,
-    shaders::kOverlayExclude,
+    shaders::kOverlayExclude, shaders::kCompareMix,
 };
 
 struct Program {
@@ -1672,6 +1667,38 @@ struct Pipeline {
         return true;
     }
 
+    bool applyCompareMix(unsigned origTex, float strength, bool compare,
+                         float comparePos, int compareShape, float compareAngle) {
+        Program* p = e.getProgram(Prog::CompareMix);
+        if (!p) { ok = false; return false; }
+        Target& tgt = e.ping[nextTgt];
+        glBindFramebuffer(GL_FRAMEBUFFER, tgt.fbo);
+        glViewport(0, 0, W, H);
+        glUseProgram(p->id);
+        setCommon(*p);
+        GLint lt = p->loc("u_texture");
+        GLint lo = p->loc("u_orig");
+        GLint ls = p->loc("u_strength");
+        GLint lc = p->loc("u_compare");
+        GLint lp = p->loc("u_comparePos");
+        GLint lsh = p->loc("u_compareShape");
+        GLint la = p->loc("u_compareAngle");
+        if (lt >= 0) glUniform1i(lt, 0);
+        if (lo >= 0) glUniform1i(lo, 1);
+        if (ls >= 0) glUniform1f(ls, std::clamp(strength, 0.0f, 1.0f));
+        if (lc >= 0) glUniform1f(lc, compare ? 1.0f : 0.0f);
+        if (lp >= 0) glUniform1f(lp, std::clamp(comparePos, 0.05f, 0.95f));
+        if (lsh >= 0) glUniform1f(lsh, static_cast<float>(std::clamp(compareShape, 0, 3)));
+        if (la >= 0) glUniform1f(la, std::clamp(compareAngle, -180.0f, 180.0f));
+        bindTex(0, curTex);
+        bindTex(1, origTex);
+        glActiveTexture(GL_TEXTURE0);
+        draw();
+        curTex = tgt.tex;
+        nextTgt ^= 1;
+        return true;
+    }
+
     bool presentTextureTo(unsigned tex, unsigned fbo, int x, int y, int w, int h) {
         Program* p = e.getProgram(Prog::Present);
         if (!p) { ok = false; return false; }
@@ -1760,8 +1787,8 @@ struct Pipeline {
             Fx::Sepia, Fx::Grayscale, Fx::Invert, Fx::Posterize, Fx::Neon,
             Fx::DepthFocus, Fx::MotionBlur, Fx::RadialBlur,
             Fx::Halftone, Fx::Ascii, Fx::MatrixRain, Fx::Cartoon,
-            Fx::SpeedLines, Fx::Dithering, Fx::Vhs, Fx::Crt,
-            Fx::Cas, Fx::Polaroid, Fx::DustFilm, Fx::FilmGrain, Fx::Vignette,
+            Fx::SpeedLines, Fx::Cas, Fx::Dithering, Fx::Vhs, Fx::Crt,
+            Fx::Polaroid, Fx::DustFilm, Fx::FilmGrain, Fx::Vignette,
         };
         for (Fx fx : kOrder) {
             const int idx = static_cast<int>(fx);
@@ -1851,6 +1878,12 @@ bool processVideo(unsigned inputTex, unsigned presentTex, unsigned presentFbo,
 
     if (fullSceneTex != 0) {
         if (!pl.overlayExcludePlayer(fullSceneTex, inputTex)) return false;
+    }
+
+    if (c.strength < 0.999f || c.compare) {
+        const unsigned refTex = (fullSceneTex != 0) ? fullSceneTex : inputTex;
+        if (!pl.applyCompareMix(refTex, c.strength, c.compare, c.comparePos,
+                                c.compareShape, c.compareAngle)) return false;
     }
 
     if (!pl.presentTo(presentFbo, 0, 0, static_cast<int>(w), static_cast<int>(h))) {
@@ -2162,9 +2195,11 @@ void renderLive(const std::function<void()>& visitNext) {
     };
 
     if (exclude) {
+        captureScene(e.captureFull);
         beginExcludeCapture();
         captureScene(e.capture);
         endExcludeCapture();
+        g_excludeCaptured.clear();
     } else {
         captureScene(e.capture);
     }
@@ -2177,9 +2212,6 @@ void renderLive(const std::function<void()>& visitNext) {
             s_warned = true;
             skkbot2::Logger::get().warn("ReShade: live chain failed (presenting unprocessed frame)");
         }
-        if (exclude) {
-            captureScene(e.captureFull);
-        }
         const unsigned fallbackTex = exclude ? e.captureFull.tex : e.capture.tex;
         Pipeline fallback(e, fallbackTex, fullW, fullH, wallSeconds());
         fallback.presentTo(static_cast<unsigned>(callerFbo), callerVx,
@@ -2187,24 +2219,24 @@ void renderLive(const std::function<void()>& visitNext) {
         return;
     }
 
-    unsigned finalTex = pl.curTex;
     if (exclude) {
-        if (!pl.copyCurTo(e.captureFull.fbo, fullW, fullH)) {
+        if (!pl.overlayExcludePlayer(e.captureFull.tex, e.capture.tex)) {
             static bool s_overlayWarned = false;
             if (!s_overlayWarned) {
                 s_overlayWarned = true;
                 skkbot2::Logger::get().warn(
-                    "ReShade: exclude-player composite failed (player left processed)");
+                    "ReShade: exclude-player diff composite failed (player left processed)");
             }
-        } else {
-            g_inPass.store(true, std::memory_order_relaxed);
-            replayExcludeCaptured(e.captureFull.fbo, fullW, fullH);
-            g_inPass.store(false, std::memory_order_relaxed);
-            finalTex = e.captureFull.tex;
         }
     }
 
-    if (!pl.presentTextureTo(finalTex, static_cast<unsigned>(callerFbo), callerVx,
+    if (c.strength < 0.999f || c.compare) {
+        const unsigned refTex = exclude ? e.captureFull.tex : e.capture.tex;
+        pl.applyCompareMix(refTex, c.strength, c.compare, c.comparePos,
+                           c.compareShape, c.compareAngle);
+    }
+
+    if (!pl.presentTextureTo(pl.curTex, static_cast<unsigned>(callerFbo), callerVx,
                              callerVy, fullW, fullH)) {
         return;
     }

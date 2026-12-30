@@ -129,7 +129,7 @@ public:
     };
 
     static constexpr double kBaseTickRate = 240.0;
-    static constexpr int kTrajectoryLengthDefault = 150;
+    static constexpr int kTrajectoryLengthDefault = 250;
     static constexpr int kTrajectoryLengthMin = 10;
     static constexpr int kTrajectoryLengthMax = 1200;
 

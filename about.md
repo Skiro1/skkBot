@@ -28,7 +28,7 @@ that replaces the cocos frontend of the old skkBot.
 - **Built-in video renderer** (FFmpeg runtime): FBO + PBO ring, GPU NV12 output,
   **D3D11 Zero-Copy (`WGL_NV_DX_interop2 -> HLSL NV12 -> NVENC`)** with **CUDA Zero-Copy** fallback, **Fast Render mode**
   (xdNako-style present skip, uncapped FPS), optional **Shader Scale** (0.25x–1.00x),
-  **ReShade post-processing** (live & render, grouped effects, **SMAA High/Ultra**, **20 presets**, **Exclude Player**),
+  **ReShade post-processing** (live & render, grouped effects, **SMAA High/Ultra**, **20 presets**, **Exclude Player**, **Compare Before/After**, **Global Strength**),
   improved NVENC throughput, async logging, wall-clock stall diagnostics, and Silicate-style NRT audio sync/stability,
   full encoder list (libx264, libx265, NVENC, AMF, QSV, AV1, VP9/VP8, MPEG-4, ProRes,
   MJPEG, ...), presets 144p–8K, 1–240 FPS, bitrate 5–300 Mbps, video + audio fade in/out,
@@ -40,11 +40,11 @@ that replaces the cocos frontend of the old skkBot.
   Manual link: [GitHub dll.zip](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.zip).
 - **Modern ImGui GUI**: intuitive modern interface with tab navigation (Record,
   Assist, Video, Settings), Beta UI left-tabs layout (default on, can be disabled in Settings -> Cosmetics -> Beta UI), macro search, Solid background toggle, theme customization,
-  custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG),
+  custom level art (Layout Mode with `<Default Art>`, RGB colors, regular BG, player always visible), `Open on Startup` toggle (`MenuLayer` auto-open),
   custom panel background (image **or animated GIF** from the `backgrounds` folder,
   with Fill/Fit/Stretch/Center/Tile modes, alignment and rotation; active with Blur and
   Solid off), and classic window fallback
-- **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation,
+- **Assist & Visuals**: Hitbox overlay (isolated from shaders), real-time trajectory simulation (portals, pads, paired `747 -> 749` teleports, dynamic portal bounds, exact `1x` step),
   Wave Trail Fix (draw fix), Hide/No visual toggles (Hide Attempts/Playtest Text synced with GD settings, Hide Complete, No Death Effect/Mirror/Respawn Flash/Shaders),
   and **Frame Window Counter** (subframe/NaN GD & default bands,
   in-world jump markers, dynamic ms/Hz timing HUD with auto-fade, and per-frame SFX 0f–6f

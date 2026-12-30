@@ -28,6 +28,7 @@
 #endif
 
 #include <Geode/Geode.hpp>
+#include <Geode/modify/MenuLayer.hpp>
 #include <Geode/utils/Keyboard.hpp>
 #include <Geode/utils/general.hpp>
 #include <Geode/utils/string.hpp>
@@ -73,6 +74,21 @@ struct PatchCleanup {
     }
 };
 static PatchCleanup g_patchCleanup;
+
+class $modify(SkkMenuOpenLayer, MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        static bool s_didAutoOpen = false;
+        if (!s_didAutoOpen) {
+            s_didAutoOpen = true;
+            auto& gui = skkbot2::gui::get();
+            if (gui.autoOpenOnMenu) {
+                gui.open = true;
+            }
+        }
+        return true;
+    }
+};
 
 $on_mod(Loaded) {
     auto& logger = skkbot2::Logger::get();

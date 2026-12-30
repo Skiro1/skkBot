@@ -4,6 +4,7 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
 #include <Geode/modify/ParticleGameObject.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/ShaderLayer.hpp>
 
@@ -30,6 +31,9 @@ bool g_hooksActive = false;
 PlayLayer* g_portalPlayLayer = nullptr;
 std::vector<std::pair<GameObject*, GameObject*>> g_portalBackPairs;
 std::vector<int> g_hiddenGradientKeys;
+bool g_realP1Visible = true;
+bool g_realP2Visible = true;
+bool g_hasSavedPlayerVis = false;
 
 bool isPortalWithBackId(int id) {
     switch (id) {
@@ -64,6 +68,9 @@ void clearTrackingState() {
     g_portalBackPairs.clear();
     g_portalPlayLayer = nullptr;
     g_hiddenGradientKeys.clear();
+    g_realP1Visible = true;
+    g_realP2Visible = true;
+    g_hasSavedPlayerVis = false;
 }
 
 void ensurePortalBackMap(PlayLayer* pl) {
@@ -316,15 +323,41 @@ void syncLayoutMode(bool enabled) {
 
     if (enabled) {
         ensurePortalBackMap(pl);
-    } else if (pl->m_gradientLayers && !g_hiddenGradientKeys.empty()) {
-        for (auto [key, layer] : CCDictionaryExt<int, GJGradientLayer*>(pl->m_gradientLayers)) {
-            if (!layer || !layer->m_triggerObject) continue;
-            if (std::find(g_hiddenGradientKeys.begin(), g_hiddenGradientKeys.end(), key) !=
-                g_hiddenGradientKeys.end()) {
-                layer->setVisible(true);
-            }
+        if (!g_hasSavedPlayerVis) {
+            g_realP1Visible = pl->m_player1 ? (!pl->m_player1->m_isHidden && pl->m_player1->isVisible()) : true;
+            g_realP2Visible = pl->m_player2 ? (!pl->m_player2->m_isHidden && pl->m_player2->isVisible()) : true;
+            g_hasSavedPlayerVis = true;
         }
-        g_hiddenGradientKeys.clear();
+        if (pl->m_player1) {
+            pl->m_player1->toggleVisibility(true);
+            pl->m_player1->setVisible(true);
+        }
+        if (pl->m_player2 && pl->m_gameState.m_isDualMode) {
+            pl->m_player2->toggleVisibility(true);
+            pl->m_player2->setVisible(true);
+        }
+    } else {
+        if (g_hasSavedPlayerVis) {
+            if (pl->m_player1) {
+                pl->m_player1->toggleVisibility(g_realP1Visible);
+                pl->m_player1->setVisible(g_realP1Visible);
+            }
+            if (pl->m_player2) {
+                pl->m_player2->toggleVisibility(g_realP2Visible);
+                pl->m_player2->setVisible(g_realP2Visible);
+            }
+            g_hasSavedPlayerVis = false;
+        }
+        if (pl->m_gradientLayers && !g_hiddenGradientKeys.empty()) {
+            for (auto [key, layer] : CCDictionaryExt<int, GJGradientLayer*>(pl->m_gradientLayers)) {
+                if (!layer || !layer->m_triggerObject) continue;
+                if (std::find(g_hiddenGradientKeys.begin(), g_hiddenGradientKeys.end(), key) !=
+                    g_hiddenGradientKeys.end()) {
+                    layer->setVisible(true);
+                }
+            }
+            g_hiddenGradientKeys.clear();
+        }
     }
 
     if (enabled && pl->m_shaderLayer) {
@@ -637,6 +670,30 @@ class $modify(LayoutBaseGameLayer, GJBaseGameLayer) {
     }
 };
 
+class $modify(LayoutPlayerObject, PlayerObject) {
+    static void onModify(auto& self) {
+        skk::layout::registerHook(self.getHook("PlayerObject::toggleVisibility"));
+    }
+
+    void toggleVisibility(bool visible) {
+        if (auto* pl = PlayLayer::get()) {
+            if (this == pl->m_player1) {
+                skk::layout::g_realP1Visible = visible;
+                skk::layout::g_hasSavedPlayerVis = true;
+                PlayerObject::toggleVisibility(true);
+                return;
+            }
+            if (this == pl->m_player2) {
+                skk::layout::g_realP2Visible = visible;
+                skk::layout::g_hasSavedPlayerVis = true;
+                PlayerObject::toggleVisibility(pl->m_gameState.m_isDualMode ? true : visible);
+                return;
+            }
+        }
+        PlayerObject::toggleVisibility(visible);
+    }
+};
+
 class $modify(LayoutShaderLayer, ShaderLayer) {
     static void onModify(auto& self) {
         skk::layout::registerHook(self.getHook("ShaderLayer::performCalculations"));
@@ -694,6 +751,23 @@ class $modify(LayoutPlayLayer, PlayLayer) {
 
         if (m_glitterParticles && m_glitterParticles->isVisible()) {
             m_glitterParticles->setVisible(false);
+        }
+
+        if (m_player1 && (m_player1->m_isHidden || !m_player1->isVisible())) {
+            if (!skk::layout::g_hasSavedPlayerVis) {
+                skk::layout::g_realP1Visible = false;
+                skk::layout::g_hasSavedPlayerVis = true;
+            }
+            m_player1->toggleVisibility(true);
+            m_player1->setVisible(true);
+        }
+        if (m_player2 && m_gameState.m_isDualMode && (m_player2->m_isHidden || !m_player2->isVisible())) {
+            if (!skk::layout::g_hasSavedPlayerVis) {
+                skk::layout::g_realP2Visible = false;
+                skk::layout::g_hasSavedPlayerVis = true;
+            }
+            m_player2->toggleVisibility(true);
+            m_player2->setVisible(true);
         }
     }
 

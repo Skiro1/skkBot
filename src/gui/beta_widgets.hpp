@@ -1167,6 +1167,18 @@ inline bool* dropdownSavedMouseReleased() {
     static bool r[3] = {false, false, false};
     return r;
 }
+inline float& dropdownSavedMouseWheel() {
+    static float w = 0.0f;
+    return w;
+}
+inline float& dropdownSavedMouseWheelH() {
+    static float w = 0.0f;
+    return w;
+}
+inline bool& dropdownWheelConsumed() {
+    static bool c = false;
+    return c;
+}
 
 inline void dropdownBeginFrameGuard() {
     ImGuiIO& io = ImGui::GetIO();
@@ -1181,6 +1193,9 @@ inline void dropdownBeginFrameGuard() {
         raw[b] = io.MouseClicked[b] ||
                  (io.MouseDown[b] && io.MouseDownDuration[b] == 0.0f);
     }
+    dropdownSavedMouseWheel() = io.MouseWheel;
+    dropdownSavedMouseWheelH() = io.MouseWheelH;
+    dropdownWheelConsumed() = false;
 
     const ImGuiID openId = dropdownOpenId();
     if (openId == 0 || openId != dropdownPanelOwner()) {
@@ -1199,6 +1214,8 @@ inline void dropdownBeginFrameGuard() {
             io.MouseClicked[b] = false;
             io.MouseReleased[b] = false;
         }
+        io.MouseWheel = 0.0f;
+        io.MouseWheelH = 0.0f;
     }
 }
 
@@ -1214,6 +1231,17 @@ inline void dropdownEndFrameGuard() {
         io.MouseClicked[b] = savedClicked[b];
         io.MouseReleased[b] = savedReleased[b];
     }
+    if (!dropdownWheelConsumed()) {
+        io.MouseWheel = dropdownSavedMouseWheel();
+        io.MouseWheelH = dropdownSavedMouseWheelH();
+    }
+}
+
+inline float dropdownRawMouseWheel() {
+    if (dropdownClickSuppressActive()) {
+        return dropdownSavedMouseWheel();
+    }
+    return ImGui::GetIO().MouseWheel;
 }
 
 inline bool dropdownRawClicked(int button) {
@@ -1301,14 +1329,21 @@ if (clicked && enabled) {
     markDropdownClickConsumed();
     if (openId == key) {
         openId = 0;
+        dropdownPanelRectValid() = false;
     } else {
         openId = key;
         scroll = 0.0f;
         openPos = pos;
     }
 }
-if (!enabled && openId == key) openId = 0;
-if (ImGui::IsKeyPressed(ImGuiKey_Escape) && openId == key) openId = 0;
+if (!enabled && openId == key) {
+    openId = 0;
+    dropdownPanelRectValid() = false;
+}
+if (ImGui::IsKeyPressed(ImGuiKey_Escape) && openId == key) {
+    openId = 0;
+    dropdownPanelRectValid() = false;
+}
 
 int picked = -1;
 if (openId != key) return picked;
@@ -1373,18 +1408,25 @@ if (clickNow && overPanel) {
     markDropdownClickConsumed();
 }
 
-if (ImGui::GetIO().MouseWheel != 0.0f) {
-    if (overPanel && maxScroll > 0.0f) {
-        scroll = std::clamp(scroll - ImGui::GetIO().MouseWheel * itemH, 0.0f, maxScroll);
+const float rawWheel = dropdownRawMouseWheel();
+if (rawWheel != 0.0f) {
+    if (overPanel) {
+        if (maxScroll > 0.0f) {
+            scroll = std::clamp(scroll - rawWheel * itemH, 0.0f, maxScroll);
+        }
+        dropdownSavedMouseWheel() = 0.0f;
+        dropdownWheelConsumed() = true;
         ImGui::GetIO().MouseWheel = 0.0f;
     } else {
         openId = 0;
+        dropdownPanelRectValid() = false;
         return picked;
     }
 }
 
 if ((clickNow || ImGui::IsMouseDown(0)) && !hovered && !overPanel) {
     openId = 0;
+    dropdownPanelRectValid() = false;
     return picked;
 }
 
@@ -1395,20 +1437,26 @@ ImGui::InvisibleButton("##dd_panel_hit", ImVec2(panelW, panelH),
 ImGui::SetCursorScreenPos(savedCursorPos);
 
 ImDrawList* fg = ImGui::GetForegroundDrawList();
-fg->PushClipRect(panelMin, panelMax, true);
 fg->AddRectFilled(panelMin, panelMax, theme::ModalBg, r);
 
 const float listTop = panelMin.y + pad;
+const float listBot = listTop + viewH;
+const ImVec2 innerMin(panelMin.x + pad, listTop);
+const ImVec2 innerMax(panelMax.x - pad, listBot);
+fg->PushClipRect(innerMin, innerMax, true);
+
 const ImU32 textCol = enabled ? theme::rgbText(220, 227, 243) : theme::rgb(158, 167, 187);
-const bool hasScroll = maxScroll > 0.0f;
-const float maxLabelW = panelW - 2.0f * pad - (hasScroll ? 6.0f * k : 0.0f);
+const float maxLabelW = panelW - 2.0f * pad;
 for (size_t i = 0; i < items.size(); ++i) {
     const float rowY = listTop + static_cast<float>(i) * (itemH + rowGap) - scroll;
-    if (rowY + itemH < listTop || rowY > listTop + viewH) continue;
+    if (rowY + itemH <= listTop || rowY >= listBot) continue;
 
-    const ImVec2 rowMin(panelMin.x + pad, rowY);
-    const ImVec2 rowMax(panelMax.x - pad, rowY + itemH);
-    const bool rowHover = enabled && ImGui::IsMouseHoveringRect(rowMin, rowMax);
+    const ImVec2 rowMin(innerMin.x, rowY);
+    const ImVec2 rowMax(innerMax.x, rowY + itemH);
+    const ImVec2 hitMin(rowMin.x, std::max(rowMin.y, innerMin.y));
+    const ImVec2 hitMax(rowMax.x, std::min(rowMax.y, innerMax.y));
+    const bool rowHover = enabled && hitMax.y > hitMin.y &&
+                          ImGui::IsMouseHoveringRect(hitMin, hitMax);
     if (rowHover || static_cast<int>(i) == curIndex) {
         fg->AddRectFilled(rowMin, rowMax,
                           rowHover ? theme::rgb(70, 120, 215, 200)
@@ -1435,28 +1483,19 @@ for (size_t i = 0; i < items.size(); ++i) {
                        rowMin.y + ((rowMax.y - rowMin.y) - inkH) * 0.5f - (haveInk ? vm.y0 : 0.0f)),
                 textCol, label.c_str());
 
-    if (rowHover && clickNow) {
+    if (rowHover && dropdownRawClicked(0)) {
         picked = static_cast<int>(i);
         openId = 0;
+        dropdownPanelRectValid() = false;
     }
-}
-if (hasScroll) {
-    const float barW = 3.0f * k;
-    const float trackX = panelMax.x - 4.5f * k;
-    const float trackTop = listTop;
-    const float trackBot = listTop + viewH;
-    fg->AddRectFilled(ImVec2(trackX, trackTop), ImVec2(trackX + barW, trackBot),
-                      theme::rgb(120, 135, 170, 45), barW * 0.5f);
-    const float thumbH = std::max(itemH * 0.6f, viewH * viewH / std::max(1.0f, contentH));
-    const float thumbY = trackTop + (viewH - thumbH) *
-                         (maxScroll > 0.0f ? std::clamp(scroll / maxScroll, 0.0f, 1.0f) : 0.0f);
-    fg->AddRectFilled(ImVec2(trackX, thumbY), ImVec2(trackX + barW, thumbY + thumbH),
-                      theme::rgb(150, 170, 215, 150), barW * 0.5f);
 }
 fg->PopClipRect();
 fg->AddRect(panelMin, panelMax, theme::ModalBorder, r, 0, 1.0f);
 
-if (clickNow && !hovered && !overPanel) openId = 0;
+if (clickNow && !hovered && !overPanel) {
+    openId = 0;
+    dropdownPanelRectValid() = false;
+}
 return picked;
 }
 

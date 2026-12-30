@@ -129,6 +129,11 @@ struct Config {
     bool applyLive = true;
     bool globalScene = false;
     bool excludePlayer = false;
+    float strength = 1.0f;
+    bool compare = false;
+    float comparePos = 0.5f;
+    int compareShape = 0;
+    float compareAngle = 0.0f;
     int aa = 0;
     FxState fx[kFxCount];
     GroupState group[kGroupCount];

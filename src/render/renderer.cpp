@@ -524,6 +524,7 @@ bool Renderer::loadFFmpeg() {
         ctx->framerate = AVRational{60, 1};
         ctx->bit_rate = 4000000;
         clearLastFfLogMsg();
+        ffSetLogQuiet(true);
         if (m_ff.av_log_set_level) m_ff.av_log_set_level(AV_LOG_QUIET);
         int r = m_ff.avcodec_open2(ctx, codec, nullptr);
         if (r >= 0 && probeSendFrame) {
@@ -545,6 +546,7 @@ bool Renderer::loadFFmpeg() {
             }
         }
         if (m_ff.av_log_set_level) m_ff.av_log_set_level(AV_LOG_INFO);
+        ffSetLogQuiet(false);
         clearLastFfLogMsg();
         m_ff.avcodec_free_context(&ctx);
         return r >= 0;

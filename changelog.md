@@ -1,3 +1,30 @@
+# v0.1.86 (2026-12-31)
+Major Show Trajectory upgrade (portals, pads, paired teleports, dynamic bounds, exact 1x step), Layout Mode hidden-player fix, MenuLayer auto-open, ReShade Compare/shader improvements, and GUI dropdown fixes.
+
+## New Features
+- **Show Trajectory portals, pads & paired teleports**: added safe dummy simulation for mode/gravity/size/speed portals (`200/201/202/203/1334`, including invisible portals with active hitboxes while skipping `m_isNoTouch`/disabled objects), all 5 jump/gravity/spider pads (`Yellow`, `Pink`, `Red`, `Spider`, `Gravity`), and paired teleport portals (`747 -> 749`, without mutating `tp->m_teleportYOffset`).
+- **Show Trajectory dynamic portal bounds**: updates ceiling/floor bounds dynamically when the dummy crosses mode portals (`getGroundHeightForMode`, respecting `m_cameraIsFreeMode` and `m_cameraDisableGridSnap`) without mutating real level state, and preserves current frame bounds when the player is already inside them.
+- **ReShade `Compare Before/After` & `Global Strength`**: added `Global Strength` and a `Compare Before/After` split view (`Line / Circle / Box / Diamond` shapes with rotation angle) in `RENDER -> RESHADE`.
+- **`Open on Startup` (`Settings -> COSMETICS`)**: the bot menu now waits until Geometry Dash enters the main menu (`MenuLayer`) instead of opening during splash/loading, and can be disabled with `Open on Startup`.
+
+## Improvements
+- **Show Trajectory defaults & accuracy**: increased default trajectory length from `150` to `250` and removed the automatic `stepMultiplier = 2` cap so simulation always runs at exact `1x` step across `10..1200` *(may affect FPS at very high lengths, especially in dual mode)*.
+- **Default settings**: enabled `Sync Music` and experimental `Frame Align Patch` by default *(note: `Frame Align Patch` alters cube snap behavior and may desync existing vanilla macros if toggled differently)*.
+- **ReShade shader & preset calibration**: upgraded bloom to Karis average, added Neutral ColorGrade and IGN dithering, refined `VHS YIQ`, `Beer-Lambert`, `Aurora`, `IGN GodRays`, `Halation`, `Grain`, `Sunset`, `Rec.709`, and `CAS` pass ordering, rebalanced presets, and tuned `Showcase` / `Showcase 4K` to stay closer to the original level look.
+- **Cleaner render codec probing**: suppressed verbose FFmpeg log callbacks while probing available video codecs.
+
+## Fixes
+- **Fixed Show Trajectory simulation bugs (BUG-225)**:
+  - Fixed wave/ship/ball/UFO ground and ceiling clamping (preserved current portal bounds inside non-free modes so release branches no longer fall through the ground, while keeping stale-camera wave protection).
+  - Fixed spider trajectory vertical ray on ground (`m_maybeReducedEffects = false` and real portal bounds inside `spiderTestJump`) and prevented premature rays in mid-air.
+  - Synchronized `m_prevCollisionTop/Bottom` in `clearCollisionLogs` and aligned rotation/collision step order with GD 2.2091.
+  - Isolated dummy simulation from the real player and level triggers (direct `player->flipGravity` in dual mode, removed `postCollisionCheck()` from `simulatePath`, and added sim-only guards for `checkCameraLimitAfterTeleport` and `gameEventTriggered`).
+- **Fixed Layout Mode hiding the player (BUG-226)**: players remain visible even when `Hide Player` / `Options` triggers fire in `Layout Mode` (via `PlayerObject::toggleVisibility`), restoring original visibility when Layout Mode is turned off.
+- **Fixed ReShade live `Exclude Player` Z-order**: switched live compositing to a diff-composite pass so excluded player/trail layers render in the right order.
+- **Fixed GUI dropdowns & tooltips**: hid dropdown side scrollbars while keeping mouse-wheel scrolling, blocked `MouseWheel` pass-through under open dropdowns and on short macro lists, closed open dropdowns when leaving `KEYBINDS`/`RESHADE`, clipped dropdown rows strictly inside `innerMin..innerMax`, and scaled the `?` glyph inside tooltip badges (`0.72x`).
+
+---
+
 # v0.1.85 (2026-12-26)
 D3D11 Zero-Copy render pipeline, ReShade post-processing with SMAA and 20 presets, async logging, opacity LUT optimization, and Geode v6.2.0 support.
 

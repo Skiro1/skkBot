@@ -421,10 +421,16 @@ void main() {
     }
 
     vec3 color = centerColor;
+    // Real NTSC/VHS chroma subsampling: keep sharp luma (Y), horizontally blur
+    // only chroma (I, Q) instead of additively washing out RGB (+0.7/3.0).
+    vec3 blurRgb = chromaBlur * (1.0 / 3.0);
+    float yCenter = dot(centerColor, vec3(0.299, 0.587, 0.114));
+    float yBlur   = dot(blurRgb, vec3(0.299, 0.587, 0.114));
+    vec3 chromaOnly = blurRgb - vec3(yBlur);
+    color = clamp(vec3(yCenter) + mix(centerColor - vec3(yCenter), chromaOnly, 0.72), 0.0, 1.0);
     color *= 1.0 - creasePhase;
-    color = mix(color, color.yzx, switchingPhase);
-    color += chromaBlur * (0.7 / 3.0);
-    color *= 0.88;
+    color = mix(color, color.yzx, switchingPhase * 0.55);
+    color *= 0.94;
 
     color *= 1.0 + clamp(
         noise(vec2(0.0, uv.y + u_time * 0.2)) * 0.6 - 0.25,
@@ -499,17 +505,35 @@ uniform sampler2D u_texture;
 uniform vec2 u_invResolution;
 uniform float u_threshold;
 
+// Soft-knee bright pass (eliminates harsh popping on mid-bright GD objects).
 vec3 brightPass(vec3 color) {
-    return clamp(
-        (color - vec3(u_threshold)) / max(1.0 - u_threshold, 0.001),
-        vec3(0.0),
-        vec3(1.0)
-    );
+    float luma = max(max(color.r, color.g), color.b);
+    float knee = max(0.08, u_threshold * 0.25);
+    float soft = clamp(luma - u_threshold + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / max(4.0 * knee, 0.0001);
+    float contrib = max(soft, luma - u_threshold) / max(luma, 0.0001);
+    return clamp(color * contrib / max(1.0 - u_threshold, 0.001), vec3(0.0), vec3(1.0));
+}
+
+// Karis weight suppresses single-pixel specular fireflies during movement.
+float karisWeight(vec3 c) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return 1.0 / (1.0 + l);
 }
 
 void main() {
     vec2 baseUv = gl_FragCoord.xy * 2.0 * u_invResolution;
-    gl_FragColor = vec4(brightPass(texture2D(u_texture, baseUv).rgb), 1.0);
+    vec2 d = u_invResolution * 0.5;
+    vec3 s0 = brightPass(texture2D(u_texture, clamp(baseUv + vec2(-d.x, -d.y), 0.0, 1.0)).rgb);
+    vec3 s1 = brightPass(texture2D(u_texture, clamp(baseUv + vec2( d.x, -d.y), 0.0, 1.0)).rgb);
+    vec3 s2 = brightPass(texture2D(u_texture, clamp(baseUv + vec2(-d.x,  d.y), 0.0, 1.0)).rgb);
+    vec3 s3 = brightPass(texture2D(u_texture, clamp(baseUv + vec2( d.x,  d.y), 0.0, 1.0)).rgb);
+    float w0 = karisWeight(s0);
+    float w1 = karisWeight(s1);
+    float w2 = karisWeight(s2);
+    float w3 = karisWeight(s3);
+    vec3 outCol = (s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3) / max(w0 + w1 + w2 + w3, 0.0001);
+    gl_FragColor = vec4(outCol, 1.0);
 }
 )SKKGLSL";
 static const char* kBloomBlur = R"SKKGLSL(
@@ -564,13 +588,15 @@ uniform float u_strength;
 varying vec2 v_texCoord;
 
 void main() {
+    float aspect = max(u_invResolution.y, 1e-6) / max(u_invResolution.x, 1e-6);
     vec2 dir = v_texCoord - 0.5;
-    float r = length(dir);
-    vec2 offset = dir * max(r * u_strength, max(u_invResolution.x, u_invResolution.y));
+    float r = length(vec2(dir.x * aspect, dir.y));
+    // True radial lens dispersion: 0 at center, grows smoothly toward corners.
+    vec2 offset = dir * (r * r * u_strength * 2.0);
 
-    float red   = texture2D(u_texture, v_texCoord - offset).r;
+    float red   = texture2D(u_texture, clamp(v_texCoord - offset, 0.0, 1.0)).r;
     float green = texture2D(u_texture, v_texCoord).g;
-    float blue  = texture2D(u_texture, v_texCoord + offset).b;
+    float blue  = texture2D(u_texture, clamp(v_texCoord + offset, 0.0, 1.0)).b;
 
     gl_FragColor = vec4(red, green, blue, texture2D(u_texture, v_texCoord).a);
 }
@@ -671,18 +697,18 @@ uniform vec2 u_invResolution;
 uniform float u_strength;
 varying vec2 v_texCoord;
 
-float godRayNoise(vec2 co) {
-    return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+float godRayNoise(vec2 p) {
+    // Jorge Jimenez Interleaved Gradient Noise (eliminates raymarch banding).
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
     vec2 lightPosition = vec2(0.5, 0.56);
     vec2 delta = lightPosition - v_texCoord;
-    float dist = length(delta);
     vec2 stepUv = delta * (u_strength / 32.0);
     
-    // Dither starting step to eliminate color banding
-    float jitter = godRayNoise(v_texCoord + u_invResolution) * 0.5;
+    // Dither starting step on the real pixel grid to destroy concentric banding.
+    float jitter = godRayNoise(gl_FragCoord.xy) * 0.99;
     vec2 sampleUv = v_texCoord + stepUv * jitter;
     
     vec3 rays = vec3(0.0);
@@ -691,9 +717,9 @@ void main() {
     
     for (int i = 0; i < 32; i++) {
         vec3 s = texture2D(u_texture, clamp(sampleUv, 0.0, 1.0)).rgb;
-        // Focus rays on high brightness areas
-        float lum = dot(s, vec3(0.299, 0.587, 0.114));
-        s *= smoothstep(0.3, 0.8, lum);
+        // Rec.709 luminance gate so only bright highlights cast crepuscular rays.
+        float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+        s *= smoothstep(0.55, 0.92, lum);
         rays += s * weight;
         totalWeight += weight;
         sampleUv += stepUv;
@@ -874,9 +900,9 @@ void main() {
     float coarse = hash(floor(coord * 0.5) + vec2(seed * 29.3, seed * 71.9)) - 0.5;
     float grain = fine * 0.75 + coarse * 0.25;
 
-    // Luminance-weighting: film grain is most organic in midtones
-    float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-    float lumaWeight = clamp(1.0 - abs(luma - 0.5) * 1.5, 0.25, 1.0);
+    // Silver-halide luminance weighting: peaks in midtones, clean blacks/whites.
+    float luma = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float lumaWeight = 0.15 + 0.85 * smoothstep(0.0, 0.18, luma) * (1.0 - smoothstep(0.82, 1.0, luma));
 
     float amount = u_strength * lumaWeight * 0.28;
     color.rgb = clamp(color.rgb + grain * amount, 0.0, 1.0);
@@ -982,22 +1008,21 @@ void main() {
         texture2D(u_texture, v_texCoord + vec2(0.0, -off.y)).rgb
     ) * 0.25;
 
-    // High frequency micro-contrast
+    // High frequency micro-contrast (kept subtle to avoid haloing/oversharpening).
     vec3 detail = c - blur;
-    vec3 sharp = c + detail * (0.85 * u_strength);
+    vec3 sharp = c + detail * (0.45 * u_strength);
 
     // ACES-inspired Reinhard hybrid tone-mapping curve for expanded dynamic range
-    float lum = dot(sharp, vec3(0.2126, 0.7152, 0.0722));
     float whitePoint = 1.35;
     vec3 hdr = sharp * (1.0 + sharp / (whitePoint * whitePoint)) / (1.0 + sharp);
 
     // Shadow recovery & highlight compression
-    vec3 shadowLift = max(vec3(0.0), 0.08 * (1.0 - c) * u_strength);
+    vec3 shadowLift = max(vec3(0.0), 0.05 * (1.0 - c) * u_strength);
     hdr += shadowLift;
 
-    // Vibrance enhancement on midtones
+    // Gentle vibrance enhancement on midtones
     float hdrLum = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-    hdr = mix(vec3(hdrLum), hdr, 1.0 + 0.22 * u_strength);
+    hdr = mix(vec3(hdrLum), hdr, 1.0 + 0.10 * u_strength);
 
     gl_FragColor = vec4(clamp(mix(c, hdr, u_strength), 0.0, 1.0), color.a);
 }
@@ -1028,10 +1053,11 @@ void main() {
     // Soft light / overlay blend with atmospheric sunset tint
     vec3 blended = mix(sunsetColor, sunsetColor * atmosphericTint * 1.35, 0.45);
 
-    // Warm golden highlight glow
-    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+    // Warm golden highlight glow with soft rolloff to avoid orange channel clipping.
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float highlight = smoothstep(0.55, 1.0, lum);
-    blended += vec3(1.0, 0.58, 0.18) * highlight * 0.32;
+    blended += vec3(1.0, 0.58, 0.18) * highlight * 0.24;
+    blended = blended / (vec3(1.0) + max(blended - vec3(0.85), vec3(0.0)) * 0.65);
 
     // A wide, low-contrast colour gradient like this one bands easily, so dither
     // it by a fraction of one pixel. This also keeps the gradient tied to the
@@ -1081,8 +1107,7 @@ void main() {
     float highlights = min(max(max(graded.r, graded.g), graded.b), 1.0);
     graded += vec3(-0.05, 0.07, 0.10) * shadows;
     graded += vec3(0.10, 0.035, -0.04) * highlights;
-    float vignette = smoothstep(0.9, 0.25, length((v_texCoord - 0.5) * vec2(u_invResolution.y / u_invResolution.x, 1.0)));
-    graded *= mix(0.82, 1.0, vignette);
+    // No hardcoded vignette here — Vignette pass owns framing to avoid double darkening.
     gl_FragColor = vec4(mix(color.rgb, clamp(graded, 0.0, 1.0), u_strength), color.a);
 }
 )SKKGLSL";
@@ -1142,14 +1167,21 @@ void main() {
     // Auroras hang from the top of the sky and fade out before the ground.
     float vertical = smoothstep(0.04, 0.62, uv.y);
 
-    float emerald = auroraRibbon(uv, flow, detail, -0.22, 0.15);
+    // Physically stratified aurora emission spectrum by altitude:
+    // lower violet N2+ (~391nm), core green O (557.7nm), upper red O (630nm).
+    float emerald = auroraRibbon(uv, flow, detail, -0.22, 0.16);
     float teal = auroraRibbon(uv, flow, detail, 0.05, 0.20);
-    float violet = auroraRibbon(uv, flow, detail, 0.30, 0.13);
+    float violet = auroraRibbon(uv, flow, detail, 0.30, 0.14);
+    float curtainMask = clamp(emerald + teal * 0.85 + violet * 0.75, 0.0, 1.4);
 
-    vec3 auroraColor =
-        vec3(0.24, 1.00, 0.52) * emerald +
-        vec3(0.16, 0.82, 0.95) * teal +
-        vec3(0.72, 0.30, 1.00) * violet;
+    float lowFringe = 1.0 - smoothstep(0.10, 0.42, uv.y);
+    float midCore   = smoothstep(0.12, 0.45, uv.y) * (1.0 - smoothstep(0.68, 0.98, uv.y));
+    float highRed   = smoothstep(0.55, 0.95, uv.y);
+    vec3 auroraColor = curtainMask * (
+        vec3(0.58, 0.24, 1.00) * lowFringe * 0.75 +
+        vec3(0.16, 0.98, 0.56) * midCore * 1.10 +
+        vec3(0.92, 0.24, 0.32) * highRed * 0.55
+    );
 
     vec4 color = texture2D(u_texture, uv);
 
@@ -1203,20 +1235,20 @@ uniform float u_temperature;
 varying vec2 v_texCoord;
 
 vec3 applyLutTone(vec3 c, float lutIdx) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     if (lutIdx < 0.5) { // Vibrant
         c = (c - 0.5) * 1.12 + 0.5;
-        c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.22);
+        c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.22);
     } else if (lutIdx < 1.5) { // Teal & Orange
-        float l = dot(c, vec3(0.299, 0.587, 0.114));
         c += mix(vec3(-0.06, 0.08, 0.10), vec3(0.12, 0.035, -0.05), l);
     } else if (lutIdx < 2.5) { // Warm Film
         c = (c - 0.5) * 1.08 + 0.5 + vec3(0.07, 0.025, -0.03);
     } else if (lutIdx < 3.5) { // Cool Night
         c = (c - 0.5) * 1.16 + 0.5 + vec3(-0.045, 0.015, 0.09);
-    } else { // Pastel
-        c = mix(c, vec3(dot(c, vec3(0.299, 0.587, 0.114))), 0.24);
+    } else if (lutIdx < 4.5) { // Pastel
+        c = mix(c, vec3(l), 0.24);
         c = c * 0.82 + vec3(0.12, 0.08, 0.14);
-    }
+    } // mode 5 = Neutral: no hidden contrast/saturation shift
     return c;
 }
 
@@ -1226,7 +1258,7 @@ void main() {
     
     // Smooth transition interpolation if animated LUT is active
     float baseLut = floor(u_lut);
-    float nextLut = mod(baseLut + 1.0, 5.0);
+    float nextLut = mod(baseLut + 1.0, 6.0);
     float progress = fract(u_lut);
     
     vec3 c1 = applyLutTone(c, baseLut);
@@ -1234,10 +1266,9 @@ void main() {
     c = mix(c1, c2, progress);
     
     c = (c - 0.5) * (1.0 + u_contrast) + 0.5 + u_brightness;
-    float luminance = dot(c, vec3(0.299, 0.587, 0.114));
+    float luminance = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(luminance), c, 1.0 + u_saturation);
     c += vec3(u_temperature, 0.0, -u_temperature);
-    c += u_invResolution.x * 0.0001;
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), color.a);
 }
 )SKKGLSL";
@@ -1355,7 +1386,7 @@ vec2 dropletRefraction(vec2 uv, float t) {
 
 void main() {
     vec2 uv = v_texCoord;
-    vec2 offset = dropletRefraction(uv, u_time) * u_strength * 12.0;
+    vec2 offset = dropletRefraction(uv, u_time) * u_strength * 4.5;
 
     // Glass dispersion: red and blue bend slightly differently, scaled to real
     // resolution without inverting the blue channel.
@@ -1547,7 +1578,8 @@ varying vec2 v_texCoord;
 vec3 brightSample(vec2 uv) {
     vec3 c = texture2D(u_texture, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float k = smoothstep(0.55, 0.98, l);
+    // Tight highlight gate so halation only hugs true hot spots, not midtones.
+    float k = smoothstep(0.70, 0.99, l);
     return c * k;
 }
 
@@ -1635,9 +1667,12 @@ void main() {
 
     float luma = dot(src.rgb, vec3(0.2126, 0.7152, 0.0722));
     float s = clamp(u_strength, 0.0, 1.0);
-    vec3 tint = mix(src.rgb, src.rgb * vec3(0.76, 0.94, 1.08), s * 0.35);
-    vec3 light = vec3(0.32, 0.88, 1.0) * web * (0.28 + 0.72 * luma) * (s * 0.42);
-    gl_FragColor = vec4(clamp(tint + light, 0.0, 1.0), src.a);
+    // Beer-Lambert underwater attenuation (red drops out first, blue penetrates deepest)
+    // blended with gentle cyan in-scattering so gameplay stays readable.
+    vec3 absorption = exp(-vec3(0.55, 0.14, 0.04) * s * 0.75);
+    vec3 attenuated = mix(src.rgb * absorption, vec3(0.08, 0.28, 0.42), s * 0.12);
+    vec3 light = vec3(0.32, 0.88, 1.0) * web * (0.28 + 0.72 * luma) * (s * 0.40);
+    gl_FragColor = vec4(clamp(attenuated + light, 0.0, 1.0), src.a);
 }
 )SKKGLSL";
 static const char* kSpeedLines = R"SKKGLSL(
@@ -1774,6 +1809,67 @@ void main() {
     float m = max(max(d.r, d.g), d.b);
     float cover = smoothstep(0.002, 0.03, m);
     gl_FragColor = vec4(mix(processed.rgb, full, cover), processed.a);
+}
+)SKKGLSL";
+static const char* kCompareMix = R"SKKGLSL(
+uniform sampler2D u_texture;
+uniform sampler2D u_orig;
+uniform vec2 u_invResolution;
+uniform float u_strength;
+uniform float u_compare;
+uniform float u_comparePos;
+uniform float u_compareShape;
+uniform float u_compareAngle;
+varying vec2 v_texCoord;
+
+// Jorge Jimenez Interleaved Gradient Noise (1-LSB anti-banding dither).
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void main() {
+    vec4 proc = texture2D(u_texture, v_texCoord);
+    vec3 orig = texture2D(u_orig, v_texCoord).rgb;
+    vec3 graded = mix(orig, proc.rgb, clamp(u_strength, 0.0, 1.0));
+    vec3 outCol = graded;
+    if (u_compare > 0.5) {
+        vec2 res = vec2(1.0 / max(u_invResolution.x, 1e-6),
+                        1.0 / max(u_invResolution.y, 1e-6));
+        vec2 p = gl_FragCoord.xy - 0.5 * res;
+        float rad = u_compareAngle * 0.01745329251;
+        float ca = cos(rad);
+        float sa = sin(rad);
+        vec2 rotP = vec2(ca * p.x + sa * p.y, -sa * p.x + ca * p.y);
+        float sd = 0.0;
+        if (u_compareShape < 0.5) {
+            // 0: Line (rotated by angle; 0 deg = vertical, 90 deg = horizontal)
+            float maxProj = 0.5 * (abs(ca) * res.x + abs(sa) * res.y);
+            float thresh = (u_comparePos * 2.0 - 1.0) * maxProj;
+            sd = rotP.x - thresh;
+        } else if (u_compareShape < 1.5) {
+            // 1: Circle (iris reveal from center)
+            float maxR = 0.5 * length(res);
+            sd = length(p) - u_comparePos * maxR;
+        } else if (u_compareShape < 2.5) {
+            // 2: Box (rotated square reveal)
+            vec2 q = abs(rotP);
+            float halfSide = u_comparePos * (0.5 * max(res.x, res.y));
+            sd = max(q.x, q.y) - halfSide;
+        } else {
+            // 3: Diamond (rotated L1 reveal)
+            float halfDiag = u_comparePos * (0.5 * (res.x + res.y));
+            sd = ((abs(rotP.x) + abs(rotP.y)) - halfDiag) * 0.70710678;
+        }
+        // Anti-aliased transition (< 0 = Before/orig, > 0 = After/graded)
+        float mask = smoothstep(-0.6, 0.6, sd);
+        outCol = mix(orig, graded, mask);
+        // Crisp 2px anti-aliased white divider line
+        float line = smoothstep(1.3, 0.25, abs(sd));
+        outCol = mix(outCol, vec3(1.0), line * 0.82);
+    }
+    // Subtle 1-LSB IGN dither eliminates 8-bit banding on smooth gradients/fog.
+    outCol += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+    gl_FragColor = vec4(clamp(outCol, 0.0, 1.0), proc.a);
 }
 )SKKGLSL";
 }

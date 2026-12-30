@@ -5,7 +5,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(skkBot2 VERSION 0.1.71 LANGUAGES CXX C)
+project(skkBot2 VERSION 0.1.85 LANGUAGES CXX C)
 
 include(CTest)
 
@@ -314,16 +314,16 @@ if (WIN32)
 
     # Always emit a PDB for the DLL. Geode's crash reports only carry raw
     # offsets (skiro1.skk-bot.dll + 0x...), which are unresolvable without a
-    # matching symbol file Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ a null-vtable crash inside the game loop produced a
+    # matching symbol file - a null-vtable crash inside the game loop produced a
     # trace nobody could attribute. The PDB is written next to the binary; put
     # it in the .geode zip so the loader can find it next to the DLL.
     target_compile_options(${PROJECT_NAME} PRIVATE /Zi /FS)
-    # C1060 (РЅРµ С…РІР°С‚Р°РµС‚ РєСѓС‡Рё РєРѕРјРїРёР»СЏС‚РѕСЂР°) РЅР° РіРёРіР°РЅС‚СЃРєРёС… TU (step_trace,
-    # replay_engine) СЃ PCH РёР· SDK v6: /Zm СЂР°СЃС€РёСЂСЏРµС‚ Р»РёРјРёС‚ РєСѓС‡Рё cl.exe.
+    # C1060 (не хватает кучи компилятора) на гигантских TU (step_trace,
+    # replay_engine) с PCH из SDK v6: /Zm расширяет лимит кучи cl.exe.
     target_compile_options(${PROJECT_NAME} PRIVATE /Zm250)
     target_link_options(${PROJECT_NAME} PRIVATE /DEBUG)
-    # MAP-С„Р°Р№Р» РґР»СЏ РѕС„Р»Р°Р№РЅ-РјР°РїРёРЅРіР° RVA СЃСЌРјРїР»-РїСЂРѕС„РёР»РёСЂРѕРІС‰РёРєР° (Step Profiler):
-    # РѕС‚С‡С‘С‚ РґР°С‘С‚ RVA РІРЅСѓС‚СЂРё skiro1.skk-bot.dll, РїРѕ MAP РЅР°С…РѕРґРёРј С„СѓРЅРєС†РёСЋ.
+    # MAP-файл для офлайн-мапинга RVA сэмпл-профилировщика (Step Profiler):
+    # отчёт даёт RVA внутри skiro1.skk-bot.dll, по MAP находим функцию.
     target_link_options(${PROJECT_NAME} PRIVATE "/MAP:${CMAKE_BINARY_DIR}/skkBot2.map")
     set_property(TARGET ${PROJECT_NAME}
                  PROPERTY PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Release")

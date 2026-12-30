@@ -15,6 +15,7 @@
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/HardStreak.hpp>
 #include <Geode/modify/CCScheduler.hpp>
+#include <Geode/binding/TeleportPortalObject.hpp>
 
 #include "logger/logger.hpp"
 
@@ -35,6 +36,12 @@ Settings g_settings;
 bool g_simulating = false;
 bool g_simDead = false;
 bool g_simFullPhysics = false;
+bool g_inSpiderRay = false;
+bool g_bypassPortalOverride = false;
+bool g_simHasBorders = false;
+float g_simMinPortalY = 0.0f;
+float g_simMaxPortalY = 0.0f;
+thread_local std::vector<GameObject*> g_simActivatedPortals;
 float g_dtStep = 1.0f / 240.0f;
 bool g_dtStepValid = false;
 
@@ -415,6 +422,8 @@ void clearCollisionLogs(PlayerObject* player) {
     if (player->m_collisionLogBottom) player->m_collisionLogBottom->removeAllObjects();
     if (player->m_collisionLogLeft) player->m_collisionLogLeft->removeAllObjects();
     if (player->m_collisionLogRight) player->m_collisionLogRight->removeAllObjects();
+    player->m_prevCollisionTop = player->m_lastCollisionTop;
+    player->m_prevCollisionBottom = player->m_lastCollisionBottom;
 }
 
 void renderHitboxOutline(cocos2d::CCRect const& rect, cocos2d::ccColor4F const& border) {
@@ -468,6 +477,7 @@ bool stepHeadless(PlayLayer* layer, PlayerObject* player, float dtSeconds, bool 
         player->updateTimeMod(speed, true);
     }
 
+    if (player->m_touchingRings) player->resetTouchedRings(false);
     clearCollisionLogs(player);
 
     if (g_simDead || player->m_isDead) return false;
@@ -481,14 +491,15 @@ bool stepHeadless(PlayLayer* layer, PlayerObject* player, float dtSeconds, bool 
 
     player->m_playEffects = false;
     player->update(dtSeconds);
-    player->m_unkUnused3 = player->getRotation();
-    player->updateRotation(dtSeconds);
-    player->m_shipRotation = player->getPosition();
 
     if (!noCollisions && layer->checkCollisions(player, dtSeconds, false) == 1) {
         g_simDead = true;
         player->m_isDead = true;
     }
+
+    player->m_unkUnused3 = player->getRotation();
+    player->updateRotation(dtSeconds);
+    player->m_shipRotation = player->getPosition();
 
     if (auto* em = layer->m_effectManager) {
         em->postCollisionCheck();
@@ -506,7 +517,7 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
 
     simPlayer->m_playEffects = false;
     simPlayer->m_hasNoEffects = true;
-    simPlayer->m_maybeReducedEffects = g_settings.performance;
+    simPlayer->m_maybeReducedEffects = false;
 
     simPlayer->m_gravityMod = sourcePlayer->m_gravityMod;
     simPlayer->m_isSideways = sourcePlayer->m_isSideways;
@@ -517,10 +528,17 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
     simPlayer->m_dashAngle = sourcePlayer->m_dashAngle;
     simPlayer->m_isOnGround = sourcePlayer->m_isOnGround;
 
+    cocos2d::CCPoint spiderFrom = simPlayer->getPosition();
+    cocos2d::CCPoint spiderTo = spiderFrom;
+    bool spiderJumped = false;
     if (isJumpInput) {
         if (sourcePlayer->m_isSpider) {
-            if (sourcePlayer->m_isOnGround || sourcePlayer->m_jumpBuffered) {
+            if (sourcePlayer->m_isOnGround && !sourcePlayer->m_isDashing) {
                 simPlayer->spiderTestJump(false);
+                spiderTo = simPlayer->getPosition();
+                spiderJumped = spiderFrom != spiderTo;
+            } else {
+                simPlayer->pushButton(PlayerButton::Jump);
             }
         } else {
             simPlayer->pushButton(PlayerButton::Jump);
@@ -532,10 +550,30 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
 
     simPlayer->setVisible(false);
     g_simDead = false;
+    g_simHasBorders = false;
+    g_simMinPortalY = 0.0f;
+    g_simMaxPortalY = 0.0f;
+    {
+        struct BypassScope {
+            bool prev;
+            BypassScope() : prev(g_bypassPortalOverride) { g_bypassPortalOverride = true; }
+            ~BypassScope() { g_bypassPortalOverride = prev; }
+        } scope;
+        const float curMin = layer->getMinPortalY();
+        const float curMax = layer->getMaxPortalY();
+        const float curY = sourcePlayer->getPosition().y;
+        const bool isFree = layer->m_gameState.m_isFreeMode;
+        if (!isFree && curMax > curMin && curY >= curMin && curY <= curMax) {
+            g_simHasBorders = true;
+            g_simMinPortalY = curMin;
+            g_simMaxPortalY = curMax;
+        }
+    }
+    g_simActivatedPortals.clear();
 
     auto* engine = ReplayEngine::get();
     int iterations = std::max(1, engine ? engine->pathLength : g_settings.iterations);
-    int stepMultiplier = (iterations > 150) ? 2 : std::max(1, g_settings.stepMultiplier);
+    int stepMultiplier = std::max(1, g_settings.stepMultiplier);
     int effectiveIterations = std::max(1, iterations / stepMultiplier);
 
     cocos2d::ccColor4F lineColor = isJumpInput ? g_settings.jumpColor : g_settings.normalColor;
@@ -545,10 +583,16 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
             : cocos2d::ccColor4F{0.0f, 1.0f, 0.0f, 1.0f};
     }
 
+    if (spiderJumped) {
+        g_drawNode->drawSegment(spiderFrom, simPlayer->getPosition(), 1.5f, lineColor);
+    }
+
     float effectiveDt = tickDelta(layer) * static_cast<float>(stepMultiplier);
+    cocos2d::CCPoint startPos = simPlayer->getPosition();
 
     for (int i = 0; i < effectiveIterations; ++i) {
         cocos2d::CCPoint currentPos = simPlayer->getPosition();
+        if (simPlayer->m_touchingRings) simPlayer->resetTouchedRings(false);
         clearCollisionLogs(simPlayer);
 
         if (g_simDead) break;
@@ -562,15 +606,29 @@ void simulatePath(PlayLayer* layer, PlayerObject* simPlayer, PlayerObject* sourc
 
         simPlayer->update(effectiveDt);
 
-        simPlayer->m_unkUnused3 = simPlayer->getRotation();
-        simPlayer->updateRotation(effectiveDt);
-        simPlayer->m_shipRotation = simPlayer->getPosition();
-
         if (!g_settings.noCollisions && layer->checkCollisions(simPlayer, effectiveDt, false) == 1) {
             g_simDead = true;
         }
 
+        simPlayer->m_unkUnused3 = simPlayer->getRotation();
+        simPlayer->updateRotation(effectiveDt);
+        simPlayer->m_shipRotation = simPlayer->getPosition();
+
         g_drawNode->drawSegment(currentPos, simPlayer->getPosition(), 1.5f, lineColor);
+    }
+
+    static int s_branchLogCounter = 0;
+    if (++s_branchLogCounter % 181 == 1) {
+        skkbot2::log::info(
+            "[TRAJ] branch p2={} jump={} start=({:.1f},{:.1f}) end=({:.1f},{:.1f}) "
+            "dt={:.4f} steps={} dead={} dart={} ship={} spider={} onG={} spJmp={} "
+            "spFromY={:.1f} spToY={:.1f} vy={:.2f} gravityMod={:.2f} upsideDown={}",
+            isPlayer2, isJumpInput, startPos.x, startPos.y,
+            simPlayer->getPosition().x, simPlayer->getPosition().y,
+            effectiveDt, effectiveIterations, g_simDead,
+            simPlayer->m_isDart, simPlayer->m_isShip, simPlayer->m_isSpider,
+            sourcePlayer->m_isOnGround, spiderJumped, spiderFrom.y, spiderTo.y,
+            simPlayer->m_yVelocity, simPlayer->m_gravityMod, simPlayer->m_isUpsideDown);
     }
 
     cocos2d::ccColor4F border = g_settings.hitboxColor;
@@ -820,6 +878,30 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
         skk::trajectory::registerSimHooks(self, {"GJBaseGameLayer::collisionCheckObjects"});
     }
 
+    float getMaxPortalY() {
+        if (skk::trajectory::isSimulating() && !skk::trajectory::g_inSpiderRay && !skk::trajectory::g_bypassPortalOverride) {
+            return skk::trajectory::g_simHasBorders ? skk::trajectory::g_simMaxPortalY : 100000000.f;
+        }
+        return GJBaseGameLayer::getMaxPortalY();
+    }
+
+    float getMinPortalY() {
+        if (skk::trajectory::isSimulating() && !skk::trajectory::g_inSpiderRay && !skk::trajectory::g_bypassPortalOverride) {
+            return skk::trajectory::g_simHasBorders ? skk::trajectory::g_simMinPortalY : -100000000.f;
+        }
+        return GJBaseGameLayer::getMinPortalY();
+    }
+
+    void checkCameraLimitAfterTeleport(PlayerObject* player, float yOffset) {
+        if (skk::trajectory::g_simulating) return;
+        GJBaseGameLayer::checkCameraLimitAfterTeleport(player, yOffset);
+    }
+
+    void gameEventTriggered(GJGameEvent event, int material, int playerID) {
+        if (skk::trajectory::g_simulating) return;
+        GJBaseGameLayer::gameEventTriggered(event, material, playerID);
+    }
+
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
         if (skk::trajectory::g_simulating) {
             if (!skk::trajectory::g_simFullPhysics) return false;
@@ -851,6 +933,196 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
             return;
         }
 
+        auto tryApplySimPortal = [this, player](GameObject* obj, GameObjectType type) {
+            auto& seen = skk::trajectory::g_simActivatedPortals;
+            if (std::find(seen.begin(), seen.end(), obj) != seen.end()) return;
+
+            auto applyPortalBorders = [this](GameObject* obj, GameObjectType type) {
+                auto* portal = static_cast<EffectGameObject*>(obj);
+                if (portal->m_cameraIsFreeMode) {
+                    skk::trajectory::g_simHasBorders = false;
+                    return;
+                }
+                float const height = this->getGroundHeightForMode(static_cast<int>(type));
+                float bottom = obj->getStartPos().y - height * 0.5f;
+                if (!portal->m_cameraDisableGridSnap) {
+                    bottom = std::floor(bottom / 30.0f) * 30.0f;
+                }
+                skk::trajectory::g_simHasBorders = true;
+                skk::trajectory::g_simMinPortalY = std::max(bottom, 90.0f);
+                skk::trajectory::g_simMaxPortalY = skk::trajectory::g_simMinPortalY + height;
+            };
+
+            bool handled = true;
+            switch (type) {
+                case GameObjectType::CubePortal:
+                    player->switchedToMode(GameObjectType::CubePortal);
+                    skk::trajectory::g_simHasBorders = false;
+                    break;
+                case GameObjectType::ShipPortal:
+                    player->toggleFlyMode(true, true);
+                    applyPortalBorders(obj, type);
+                    break;
+                case GameObjectType::BallPortal:
+                    player->toggleRollMode(true, true);
+                    applyPortalBorders(obj, type);
+                    break;
+                case GameObjectType::UfoPortal:
+                    player->toggleBirdMode(true, true);
+                    applyPortalBorders(obj, type);
+                    break;
+                case GameObjectType::WavePortal:
+                    if (!m_isPlatformer) {
+                        player->toggleDartMode(true, true);
+                        applyPortalBorders(obj, type);
+                    }
+                    break;
+                case GameObjectType::RobotPortal:
+                    player->toggleRobotMode(true, true);
+                    skk::trajectory::g_simHasBorders = false;
+                    break;
+                case GameObjectType::SpiderPortal:
+                    player->toggleSpiderMode(true, true);
+                    applyPortalBorders(obj, type);
+                    break;
+                case GameObjectType::SwingPortal:
+                    if (!m_isPlatformer) {
+                        player->toggleSwingMode(true, true);
+                        applyPortalBorders(obj, type);
+                    }
+                    break;
+                case GameObjectType::InverseGravityPortal:
+                    player->flipGravity(true, true);
+                    break;
+                case GameObjectType::NormalGravityPortal:
+                    player->flipGravity(false, true);
+                    break;
+                case GameObjectType::GravityTogglePortal:
+                    player->flipGravity(!player->m_isUpsideDown, true);
+                    break;
+                case GameObjectType::RegularSizePortal:
+                    player->togglePlayerScale(false, true);
+                    break;
+                case GameObjectType::MiniSizePortal:
+                    player->togglePlayerScale(true, true);
+                    break;
+                case GameObjectType::YellowJumpPad:
+                case GameObjectType::PinkJumpPad:
+                case GameObjectType::RedJumpPad:
+                case GameObjectType::SpiderPad: {
+                    float const bumpMod = this->getBumpMod(player, static_cast<int>(type));
+                    player->bumpPlayer(bumpMod, static_cast<int>(type), true, obj);
+                    break;
+                }
+                case GameObjectType::GravityPad: {
+                    auto* eobj = static_cast<EffectGameObject*>(obj);
+                    bool const flip = player->m_isSideways ? !eobj->isFacingLeft() : !eobj->isFacingDown();
+                    if (player->m_isUpsideDown != flip) {
+                        player->propellPlayer(0.8f, true, 10);
+                        player->flipGravity(flip, true);
+                        player->m_ringJumpedSincePress = true;
+                    } else {
+                        handled = false;
+                    }
+                    break;
+                }
+                case GameObjectType::Modifier: {
+                    float spd = 0.0f;
+                    switch (obj->m_objectID) {
+                        case 200: spd = 0.7f; break;
+                        case 201: spd = 0.9f; break;
+                        case 202: spd = 1.1f; break;
+                        case 203: spd = 1.3f; break;
+                        case 1334: spd = 1.6f; break;
+                        default: handled = false; break;
+                    }
+                    if (handled && spd > 0.0f) {
+                        player->updateTimeMod(spd, true);
+                    }
+                    break;
+                }
+                case GameObjectType::TeleportPortal: {
+                    if (obj->m_objectID != 747) { handled = false; break; }
+                    auto* tp = static_cast<TeleportPortalObject*>(obj);
+                    if (!tp->m_orangePortal) { handled = false; break; }
+
+                    cocos2d::CCPoint const portalStart = tp->m_orangePortal->getStartPos();
+                    cocos2d::CCPoint const objectStart = tp->getStartPos();
+                    float const yOffset = portalStart.y - objectStart.y;
+
+                    cocos2d::CCPoint const playerPos = player->getPosition();
+                    cocos2d::CCPoint targetPos = { playerPos.x, tp->getRealPosition().y + yOffset };
+
+                    if (tp->m_saveOffset) {
+                        cocos2d::CCPoint const objectReal = tp->getRealPosition();
+                        targetPos.x += objectReal.x - playerPos.x;
+                        targetPos.y += objectReal.y - playerPos.y;
+                    }
+                    if (tp->m_ignoreX) targetPos.x = playerPos.x;
+                    if (tp->m_ignoreY) targetPos.y = playerPos.y;
+
+                    player->m_wasTeleported = true;
+                    player->m_fallStartY = 0.0f;
+                    player->setPosition(targetPos);
+                    player->m_position = targetPos;
+
+                    if (tp->m_gravityMode == 1) player->flipGravity(false, true);
+                    else if (tp->m_gravityMode == 2) player->flipGravity(true, true);
+                    else if (tp->m_gravityMode == 3) player->flipGravity(!player->m_isUpsideDown, true);
+                    break;
+                }
+                default:
+                    handled = false;
+                    break;
+            }
+
+            if (handled) {
+                seen.push_back(obj);
+                static uint64_t s_portalLog = 0;
+                if (++s_portalLog % 60 == 1) {
+                    skkbot2::log::info(
+                        "[TRAJ] portal type={} id={} pos=({:.1f},{:.1f}) spd={:.2f} "
+                        "dart={} ship={} spider={} upsideDown={} scale={:.2f}",
+                        static_cast<int>(type), obj->m_objectID,
+                        obj->getPosition().x, obj->getPosition().y,
+                        player->m_playerSpeed, player->m_isDart,
+                        player->m_isShip, player->m_isSpider,
+                        player->m_isUpsideDown, player->m_vehicleSize);
+                }
+            }
+        };
+
+        auto isSimPortalType = [](GameObjectType t) -> bool {
+            switch (t) {
+                case GameObjectType::CubePortal:
+                case GameObjectType::ShipPortal:
+                case GameObjectType::BallPortal:
+                case GameObjectType::UfoPortal:
+                case GameObjectType::WavePortal:
+                case GameObjectType::RobotPortal:
+                case GameObjectType::SpiderPortal:
+                case GameObjectType::SwingPortal:
+                case GameObjectType::InverseGravityPortal:
+                case GameObjectType::NormalGravityPortal:
+                case GameObjectType::GravityTogglePortal:
+                case GameObjectType::RegularSizePortal:
+                case GameObjectType::MiniSizePortal:
+                case GameObjectType::YellowJumpPad:
+                case GameObjectType::PinkJumpPad:
+                case GameObjectType::RedJumpPad:
+                case GameObjectType::GravityPad:
+                case GameObjectType::SpiderPad:
+                case GameObjectType::Modifier:
+                case GameObjectType::TeleportPortal:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+
+        auto* pl = PlayLayer::get();
+        const bool isDummy = !pl || (player != pl->m_player1 && player != pl->m_player2);
+        const cocos2d::CCRect playerRect = player->getObjectRect();
         static thread_local std::vector<GameObject*> filtered;
         filtered.clear();
         filtered.reserve(static_cast<size_t>(std::max(0, objectCount)));
@@ -866,6 +1138,10 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
                 type == GameObjectType::Hazard || type == GameObjectType::AnimatedHazard ||
                 type == GameObjectType::Slope) {
                 filtered.push_back(object);
+            } else if (isDummy && !object->m_isNoTouch && isSimPortalType(type) &&
+                       canTouchObject(object) &&
+                       playerRect.intersectsRect(object->getObjectRect())) {
+                tryApplySimPortal(object, type);
             }
         }
 
@@ -875,8 +1151,8 @@ class $modify(SkkTrajectoryBaseGameLayer, GJBaseGameLayer) {
     void flipGravity(PlayerObject* object, bool flip, bool noEffects) {
         if (skk::trajectory::g_simulating) {
             auto* pl = PlayLayer::get();
-            if (pl && object != pl->m_player1 && object != pl->m_player2) {
-                GJBaseGameLayer::flipGravity(object, flip, true);
+            if (pl && object && object != pl->m_player1 && object != pl->m_player2) {
+                object->flipGravity(flip, true);
             }
             return;
         }
@@ -933,6 +1209,19 @@ class $modify(SkkTrajectoryPlayerObject, PlayerObject) {
     void playSpiderDashEffect(cocos2d::CCPoint from, cocos2d::CCPoint to) {
         if (skk::trajectory::g_simulating) return;
         PlayerObject::playSpiderDashEffect(from, to);
+    }
+
+    void spiderTestJump(bool dynamic) {
+        if (!skk::trajectory::g_simulating) {
+            PlayerObject::spiderTestJump(dynamic);
+            return;
+        }
+        struct SpiderRayScope {
+            bool prev;
+            SpiderRayScope() : prev(skk::trajectory::g_inSpiderRay) { skk::trajectory::g_inSpiderRay = true; }
+            ~SpiderRayScope() { skk::trajectory::g_inSpiderRay = prev; }
+        } rayScope;
+        PlayerObject::spiderTestJump(dynamic);
     }
 
     void ringJump(RingObject* object, bool skipCheck) {

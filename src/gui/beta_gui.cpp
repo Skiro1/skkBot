@@ -51,7 +51,7 @@ using namespace skkbot2::gui::beta_widgets;
 
 static void drawCenteredQuestion(ImDrawList* draw, ImVec2 c, ImU32 col) {
     ImFont* f = ImGui::GetFont();
-    const float sz = ImGui::GetFontSize();
+    const float sz = ImGui::GetFontSize() * 0.72f;
     if (!f) return;
     ImFontBaked* baked = f->GetFontBaked(sz);
     ImFontGlyph* g = baked ? baked->FindGlyph('?') : nullptr;
@@ -59,7 +59,7 @@ static void drawCenteredQuestion(ImDrawList* draw, ImVec2 c, ImU32 col) {
     const float sc = sz / baked->Size;
     const float inkCx = (g->X0 + g->X1) * 0.5f * sc;
     const float inkCy = (g->Y0 + g->Y1) * 0.5f * sc;
-    draw->AddText(ImVec2(c.x - inkCx + 0.5f, c.y - inkCy + 0.5f), col, "?");
+    draw->AddText(f, sz, ImVec2(c.x - inkCx + 0.5f, c.y - inkCy + 0.5f), col, "?");
 }
 
 enum class Tab { Record, Assist, Render, Settings };
@@ -3212,32 +3212,33 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
                            : ImGui::GetFontSize();
     const ImU32 capOff = theme::rgbText(179, 186, 204);
 
-    const float totalRowsH = rowH * 10.0f + rowGap * 9.0f + 44.0f * k;
+    const float totalRowsH = rowH * 11.0f + rowGap * 10.0f + 44.0f * k;
     const float seen = openT * totalRowsH;
     if (openT <= 0.001f || seen <= 0.001f) return 27.0f * k + kSectionGap * k;
 
     {
         draw->PushClipRect(ImVec2(gridTL.x - 12.0f * k, y - 12.0f * k),
                            ImVec2(gridTL.x + width + 12.0f * k, y + seen + 12.0f * k), true);
-        static const char* const coIds[10] = {
+        static const char* const coIds[11] = {
             "##co_hl_solid", "##co_hl_blur", "##co_hl_anim", "##co_hl_font",
             "##co_hl_fs", "##co_hl_hue", "##co_hl_sat", "##co_hl_text",
-            "##co_hl_lefttabs", "##co_hl_bg",
+            "##co_hl_lefttabs", "##co_hl_bg", "##co_hl_autoopen",
         };
         const bool bgActive = !skkbot2::gui::custom_bg::selectedName().empty();
-        float tops[10], ho[10], av[10];
-        for (int i = 0; i < 10; ++i) {
+        float tops[11], ho[11], av[11];
+        for (int i = 0; i < 11; ++i) {
             const float ry = y + static_cast<float>(i) * (rowH + rowGap);
             tops[i] = ry;
             const bool act = (i == 0 && theme::solidBackground) ||
                              (i == 1 && theme::blurEnabled) ||
                              (i == 2 && st.shellAnim) ||
                              (i == 8 && st.leftTabs) ||
-                             (i == 9 && bgActive);
+                             (i == 9 && bgActive) ||
+                             (i == 10 && skkbot2::gui::get().autoOpenOnMenu);
             ho[i] = rowChannels(coIds[i], act, gridTL.x, gridTL.x + width, ry, k,
                                 av[i]);
         }
-        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 10,
+        drawStripRun(draw, gridTL.x, gridTL.x + width, k, tops, ho, av, 11,
                      true, true);
         draw->PopClipRect();
     }
@@ -3253,8 +3254,9 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     const bool row8L = seen >= (rowH * 8.0f + rowGap * 7.0f) * 0.85f;
     const bool row9L = seen >= (rowH * 9.0f + rowGap * 8.0f) * 0.85f;
     const bool row10L = seen >= (rowH * 10.0f + rowGap * 9.0f) * 0.85f;
-    const bool row11L =
-        seen >= (rowH * 10.0f + rowGap * 9.0f + 34.0f * k) * 0.85f;
+    const bool row11L = seen >= (rowH * 11.0f + rowGap * 10.0f) * 0.85f;
+    const bool row12L =
+        seen >= (rowH * 11.0f + rowGap * 10.0f + 34.0f * k) * 0.85f;
 
     float yy = y;
 
@@ -3699,6 +3701,23 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
     }
 
     {
+        auto& gui = skkbot2::gui::get();
+        const bool on = gui.autoOpenOnMenu;
+        const ImVec2 tPos(gridTL.x, yy + (rowH - textH) * 0.5f);
+        drawGradientText(draw, df, titleSize, tPos, "Open on Startup",
+                         on ? theme::rgbText(222, 228, 242) : capOff,
+                         on ? theme::rgbText(240, 245, 255) : capOff);
+        ImVec2 tog(gridTL.x + width - toggleW, yy + (rowH - toggleH) * 0.5f);
+        if (toggleAt("##set_cos_auto_open", tog, on, true, row11L)) {
+            gui.autoOpenOnMenu = !on;
+            Mod::get()->setSavedValue("gui_auto_open_on_menu", gui.autoOpenOnMenu);
+            skkbot2::Logger::get().info("skkBot2: open on startup -> {}",
+                                        gui.autoOpenOnMenu ? "on" : "off");
+        }
+        yy += rowH + rowGap;
+    }
+
+    {
         const float btnW = 108.0f * k, btnH = 30.0f * k, bGap = 10.0f * k;
         const float bx = gridTL.x + (width - (btnW * 2 + bGap)) * 0.5f;
         const float by = yy + 4.0f * k;
@@ -3706,7 +3725,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             const ImVec2 p(x, by);
             ImGui::SetCursorScreenPos(p);
             ImGui::InvisibleButton(id, ImVec2(btnW, btnH));
-            const bool hov = row11L && ImGui::IsItemHovered();
+            const bool hov = row12L && ImGui::IsItemHovered();
             const float t = anim01(ImGui::GetID(id) ^ 0x4558, hov ? 1.0f : 0.0f, 14.0f);
             draw->AddRectFilled(p, add(p, ImVec2(btnW, btnH)),
                                 mixColor(theme::rgb(44, 50, 66), theme::rgb(62, 72, 94), t), 28.0f * k);
@@ -3716,7 +3735,7 @@ float drawCosmeticsSection(ImDrawList* draw, ImVec2 gridTL, float width, float t
             draw->AddText(ImVec2(p.x + (btnW - tsz2.x) * 0.5f, p.y + (btnH - tsz2.y) * 0.5f),
                           theme::rgbText(215, 224, 240), label);
             if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            return row11L && ImGui::IsItemClicked(0);
+            return row12L && ImGui::IsItemClicked(0);
         };
         if (miniButton("##cos_exp", "Export", bx)) {
             pushToast(st, writeVisualJson(theme::solidBackground, theme::blurEnabled,
@@ -5222,9 +5241,78 @@ float drawReshadeSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
     pushToggle("Exclude Player", "##rs_exclude_player", &c.excludePlayer);
     setTip({"Keep the player untouched by the shader chain (video and live).",
             "Covers the character plus its trails, particles, ghost trail and",
-            "fire/dash sprites. Effects run on the player-less frame; the raw",
-            "player nodes are composited on top. Live uses a single scene pass."});
-    for (size_t gi = rows.size() - 5; gi < rows.size(); ++gi) rows[gi].keepProfile = true;
+            "fire/dash sprites. Uses a two-pass diff mask so foreground blocks",
+            "and portals still occlude the player properly."});
+    {
+        Row r;
+        r.kind = RowKind::Float;
+        r.label = "Strength";
+        r.id = "##rs_strength";
+        r.f = &c.strength;
+        r.mn = 0.0f;
+        r.mx = 1.0f;
+        r.step = 0.05f;
+        r.fmt = "%.2f";
+        r.keepProfile = true;
+        r.tipTitle = "Global Strength";
+        r.tipLines.emplace_back("Master blend between the raw level (0.00) and processed frame (1.00).");
+        r.tipLines.emplace_back("Dial back any preset in one slider. Zero cost at 1.00.");
+        rows.push_back(std::move(r));
+    }
+    pushToggle("Compare Before/After", "##rs_compare", &c.compare, true);
+    setTip({"Split-screen comparison between raw original and processed frame.",
+            "Choose Line, Circle, Box or Diamond and rotate by angle.",
+            "Zero extra passes when off."});
+    {
+        Row r;
+        r.kind = RowKind::Dropdown;
+        r.label = "Split Shape";
+        r.id = "##rs_compare_shape";
+        r.i = &c.compareShape;
+        r.items = {"Line", "Circle", "Box", "Diamond"};
+        r.keepProfile = true;
+        r.revId = "##rs_rev_compare_pos";
+        r.revOn = c.compare;
+        r.tipTitle = "Split Shape";
+        r.tipLines.emplace_back("Shape of the Before/After boundary.");
+        r.tipLines.emplace_back("Line / Box / Diamond rotate with Split Angle.");
+        rows.push_back(std::move(r));
+    }
+    {
+        Row r;
+        r.kind = RowKind::Float;
+        r.label = "Split Position";
+        r.id = "##rs_compare_pos";
+        r.f = &c.comparePos;
+        r.mn = 0.05f;
+        r.mx = 0.95f;
+        r.step = 0.02f;
+        r.fmt = "%.2f";
+        r.keepProfile = true;
+        r.revId = "##rs_rev_compare_pos";
+        r.revOn = c.compare;
+        r.tipTitle = "Split Position";
+        r.tipLines.emplace_back("Position or size of the Before/After boundary (0.05..0.95).");
+        rows.push_back(std::move(r));
+    }
+    {
+        Row r;
+        r.kind = RowKind::Float;
+        r.label = "Split Angle";
+        r.id = "##rs_compare_angle";
+        r.f = &c.compareAngle;
+        r.mn = -180.0f;
+        r.mx = 180.0f;
+        r.step = 5.0f;
+        r.fmt = "%.0f deg";
+        r.keepProfile = true;
+        r.revId = "##rs_rev_compare_pos";
+        r.revOn = c.compare;
+        r.tipTitle = "Split Angle";
+        r.tipLines.emplace_back("Rotation in degrees (-180..180): 0 = vertical, 90 = horizontal, 45 = diagonal.");
+        rows.push_back(std::move(r));
+    }
+    for (size_t gi = rows.size() - 10; gi < rows.size(); ++gi) rows[gi].keepProfile = true;
 
     pushHead("LIVE OUTPUT");
     pushDropdown("Anti-Aliasing", "##rs_aad", &c.aa,
@@ -5411,7 +5499,7 @@ float drawReshadeSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
                                 row.mn, row.mx, nullptr, row.fmt, active, row.step,
                                 row.step * 0.1f)) {
                     *row.f = std::clamp(v, row.mn, row.mx);
-                    c.profile = 0;
+                    if (!row.keepProfile) c.profile = 0;
                     skkbot2::render::reshade::saveSettings();
                 }
                 break;
@@ -5429,7 +5517,7 @@ float drawReshadeSection(ImDrawList* draw, ImVec2 gridTL, float width, float top
                             static_cast<Profile>(pick));
                     } else {
                         *row.i = pick;
-                        c.profile = 0;
+                        if (!row.keepProfile) c.profile = 0;
                         skkbot2::render::reshade::saveSettings();
                     }
                 }
@@ -5679,6 +5767,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
                           theme::Accent, theme::AccentLight)) {
             state().keybindScreen = false;
             state().bodyScroll = 0.0f;
+            dropdownOpenId() = 0;
+            dropdownPanelRectValid() = false;
         }
         {
             const ImVec2 bp(left, viewBot + btnGap);
@@ -5689,6 +5779,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
                 !dropdownClickConsumedThisFrame()) {
                 state().keybindScreen = false;
                 state().bodyScroll = 0.0f;
+                dropdownOpenId() = 0;
+                dropdownPanelRectValid() = false;
             }
         }
         return;
@@ -5724,6 +5816,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
                           theme::Accent, theme::AccentLight)) {
             state().renderReshadeScreen = false;
             state().bodyScroll = 0.0f;
+            dropdownOpenId() = 0;
+            dropdownPanelRectValid() = false;
         }
         {
             const ImVec2 bp(left, viewBot + btnGap);
@@ -5734,6 +5828,8 @@ void drawBody(ImDrawList* draw, ImVec2 min, ImVec2 max, float k) {
                 !dropdownClickConsumedThisFrame()) {
                 state().renderReshadeScreen = false;
                 state().bodyScroll = 0.0f;
+                dropdownOpenId() = 0;
+                dropdownPanelRectValid() = false;
             }
         }
         return;
@@ -5922,6 +6018,10 @@ void drawSearchDropdown(ImDrawList* draw, float k) {
     if (!scrollable) {
         if (lit != listAnims.end()) listAnims.erase(lit);
         state().searchScroll = 0.0f;
+        if (ImGui::IsMouseHoveringRect(tl, br)) {
+            ImGui::GetIO().MouseWheel = 0.0f;
+            ImGui::GetIO().MouseWheelH = 0.0f;
+        }
     } else {
         if (lit == listAnims.end()) {
             lit = listAnims.emplace(&state().searchScroll,
@@ -5931,9 +6031,12 @@ void drawSearchDropdown(ImDrawList* draw, float k) {
         }
         auto& [lt, la] = lit->second;
         if (ImGui::IsMouseHoveringRect(tl, br) &&
-            ImGui::GetIO().MouseWheel != 0.0f) {
-            lt += ImGui::GetIO().MouseWheel > 0.0f ? -rowH : rowH;
+            (ImGui::GetIO().MouseWheel != 0.0f || ImGui::GetIO().MouseWheelH != 0.0f)) {
+            if (ImGui::GetIO().MouseWheel != 0.0f) {
+                lt += ImGui::GetIO().MouseWheel > 0.0f ? -rowH : rowH;
+            }
             ImGui::GetIO().MouseWheel = 0.0f;
+            ImGui::GetIO().MouseWheelH = 0.0f;
         }
         lt = std::clamp(lt, 0.0f, maxScroll);
         float dtL = ImGui::GetIO().DeltaTime;
@@ -6448,6 +6551,7 @@ void render(bool open) {
     if (view.lastTab != view.tab) {
         view.lastTab = view.tab;
         dropdownOpenId() = 0;
+        dropdownPanelRectValid() = false;
         view.bodyScroll = 0.0f;
         view.timingScroll = 0.0f;
         view.noclipScroll = 0.0f;

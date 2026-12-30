@@ -12,13 +12,13 @@ using namespace geode::prelude;
 namespace skkbot2::framealign {
 
 static std::atomic<bool> g_logsEnabled{false};
-static std::atomic<bool> g_patchCubeSnap{false};
+static std::atomic<bool> g_patchCubeSnap{true};
 static std::atomic<bool> g_initialized{false};
 
 void refreshFromSettings() {
     auto* mod = Mod::get();
     g_logsEnabled.store(mod && mod->getSavedValue<bool>("gui_frame_align_logs", false), std::memory_order_relaxed);
-    g_patchCubeSnap.store(mod && mod->getSavedValue<bool>("gui_frame_align_patch", false), std::memory_order_relaxed);
+    g_patchCubeSnap.store(mod && mod->getSavedValue<bool>("gui_frame_align_patch", true), std::memory_order_relaxed);
     g_initialized.store(true, std::memory_order_relaxed);
 }
 

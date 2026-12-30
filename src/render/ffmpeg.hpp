@@ -3,6 +3,7 @@
 #include "logger/logger.hpp"
 #include "../utils.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdarg>
 #include <cstdio>
@@ -128,6 +129,10 @@ static const char* const FFMPEG_SYMBOLS[] = {
 
 inline std::mutex g_ffLogMu;
 inline std::string g_lastFfLogMsg;
+inline std::atomic<bool> g_ffLogQuiet{false};
+inline void ffSetLogQuiet(bool quiet) {
+    g_ffLogQuiet.store(quiet, std::memory_order_relaxed);
+}
 inline void clearLastFfLogMsg() {
     std::lock_guard<std::mutex> lk(g_ffLogMu);
     g_lastFfLogMsg.clear();
@@ -138,6 +143,7 @@ inline std::string getLastFfLogMsg() {
 }
 
 inline void ffLogCallback(void* ptr, int level, const char* fmt, va_list vl) {
+    if (g_ffLogQuiet.load(std::memory_order_relaxed)) return;
     if (level > AV_LOG_INFO) return;
     char line[1024];
     vsnprintf(line, sizeof(line), fmt, vl);

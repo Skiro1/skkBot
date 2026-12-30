@@ -106,6 +106,8 @@ void Gui::init() {
     kbWaiting = -1;
 
         useBetaGui = mod->getSavedValue<bool>("gui_use_beta", true);
+        autoOpenOnMenu = mod->getSavedValue<bool>("gui_auto_open_on_menu", true);
+        open = false;
 
     if (mod->getSavedValue<bool>("gui_show_features", true)) {
         showFeatures = true;
@@ -126,7 +128,7 @@ void Gui::init() {
     skkbot2::fps::setTarget(fpsValue == 0.0 ? skkbot2::fps::kFollowTps : fpsValue);
     engine->gameSpeed = 1.0;
     speedhackEnabled = mod->getSavedValue<bool>("gui_speedhack_enabled", false);
-    musicSpeedSync = mod->getSavedValue<bool>("gui_music_speed_sync", false);
+    musicSpeedSync = mod->getSavedValue<bool>("gui_music_speed_sync", true);
     engine->layoutMode = mod->getSavedValue<bool>("gui_layout_mode", false);
     engine->safeMode = mod->getSavedValue<bool>("gui_safe_mode", false);
     speedhackValue =

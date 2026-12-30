@@ -10,7 +10,8 @@ namespace skkbot2::render { class Renderer; }
 namespace skkbot2::gui {
 
 struct Gui {
-    bool open = true;
+    bool open = false;
+    bool autoOpenOnMenu = true;
 
     bool useBetaGui = true;
 
@@ -49,7 +50,7 @@ struct Gui {
 
     bool speedhackEnabled = false;
     double speedhackValue = 1.0;
-    bool musicSpeedSync = false;
+    bool musicSpeedSync = true;
 
     bool tpsEnabled = false;
     double tpsValue = 240.0;
