@@ -1,3 +1,21 @@
+# v0.1.87 (2027-01-01)
+TimeWarp & Real Time pacing fixes, native 2.2 teleport camera handling during SKK playback, pixel-exact `CCSprite::updateColor` fast-path, runtime 2.2091 practice-checkpoint extras, and Frame Align Patch `Portal Phase Align` (now OFF by default).
+
+## New Features
+- **Frame Align Patch `Portal Phase Align`**: added speed-portal phase alignment inside the experimental `Frame Align Patch` (`GJBaseGameLayer::playerTouchedTrigger` + overshoot scaling in `PlayerObject::updateTimeMod`).
+
+## Improvements
+- **`CCSprite::updateColor` fast-path**: added a pixel-exact `CCSprite::updateColor` replacement for GD 2.2091 (`libcocos2d.dll`, ported from Feather, GPL-3.0) with strict RVA/signature/FNV-1a validation (`skk::offsets::rvaOf`).
+- **Runtime 2.2091 practice-checkpoint extras (0 wire bytes)**: saves and restores `m_dualTouchTrigger`, `m_timePlayed`, `m_tickIndex`, `m_clickIndex`, `m_persistentTimerItemSet`, and `PlayerObject::m_collidingBetweenSteps` (P1/P2), and filters objects already re-enabled by reset triggers out of `brokenObjects` during checkpoint capture (inspired by `silicate-upstream`).
+- **`Frame Align Patch` default changed to OFF**: switched default back to `OFF` with a one-time startup migration (`gui_frame_align_patch_reset_v1`) so existing users are reset to vanilla physics *(when enabled, Frame Align Patch alters speed-portal/cube-snap behavior and can break vanilla macros such as `.gdr2`)*.
+
+## Fixes
+- **Fixed `TimeWarp` slowdown/speedup & music desync (`0.1x–2.0x`)**: `applyCustomTickPlan` now tracks the planner accumulator, frozen-frame audit, backlog, and `CCScheduler::update` delta in unwarped `1/TPS` (`fixedSimulationDelta()`) while passing the warped `fixedPhysicsDelta(timeWarp)` quantum only into GD's physics update (fixes `0.5x` gameplay at `warp=2.0`, `2x` at `warp=0.5`, and `timeWarp²` scaling on non-layer scheduler selectors). Applies to both `SKC` and `SKK` in `Record` and `Play` (`Lock Delta` and `Real Time`).
+- **Fixed `Real Time` ~1.5% slowdown**: restricted the one-sided wall clamp (`min(frameTime, wallGapNow)`) to non-Real-Time regimes so dual-clock jitter no longer trims ~1.5% of elapsed frame time (`dtRate` back to `100.0%`).
+- **Fixed SKK playback player/camera going off-screen on 2.2 teleport triggers**: `prePhyPin` (`Ahead` window on consecutive ticks) and `reconcilePF` now defer to GD so native `teleportPlayer` runs (preserving camera movement, `m_instantCamera`, `m_snapGround`, force/dash redirects, and streak reset). Keeps `m_cameraPosition.x += snapDx` as a fallback on `Behind`/`reconcilePF` large-gap snaps.
+
+---
+
 # v0.1.86 (2026-12-31)
 Major Show Trajectory upgrade (portals, pads, paired teleports, dynamic bounds, exact 1x step), Layout Mode hidden-player fix, MenuLayer auto-open, ReShade Compare/shader improvements, and GUI dropdown fixes.
 

@@ -518,6 +518,7 @@ std::optional<uint32_t> PracticeFix::apply(
     if (playLayer->m_player2 && state.hasFullPlayer2) {
         bridgePlayerSeamState(*playLayer->m_player2, state.fullPlayer2);
     }
+    CheckpointStateManager::restoreRuntimeExtras(playLayer, state);
     InputStateRestorer::restoreInputState(playLayer, state);
 
     skkbot2::log::info(

@@ -62,6 +62,7 @@ set(SKKBOT2_SOURCES
     src/hacks/frame_align.cpp
     src/hacks/eclipse_compat.cpp
     src/hacks/auto_checkpoint_tps.cpp
+    src/hacks/visibility_opt.cpp
     src/trajectory/show_trajectory.cpp
     src/physics/step_grid_hooks.cpp
     src/physics/near_movers.cpp

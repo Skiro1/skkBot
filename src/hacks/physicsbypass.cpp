@@ -909,7 +909,7 @@ static float g_skippedVisDt = 0.0f;
             } else {
                 frameTime = frame_dt;
             }
-            if (!rendering && wallGapNow > 0.0f && frameTime > wallGapNow) {
+            if (!rendering && !realTimeActive && wallGapNow > 0.0f && frameTime > wallGapNow) {
                 frameTime = wallGapNow;
             }
             engine.sampleClampSum += static_cast<double>(frameTime);
@@ -1088,11 +1088,9 @@ static float g_skippedVisDt = 0.0f;
                         static_cast<int>(frozenFlag), freezeCtr,
                         static_cast<int>(layer->m_resumeTimer));
                 }
-                const double warp = std::clamp(
-                    static_cast<double>(layer->m_gameState.m_timeWarp), 0.0, 1.0);
-                const double step = engine->fixedPhysicsDelta(warp);
+                const double stepLevelTime = engine->fixedSimulationDelta();
                 const int64_t frozenSteps =
-                    step > 0.0 ? static_cast<int64_t>(frameDt / step) : 0;
+                    stepLevelTime > 0.0 ? static_cast<int64_t>(frameDt / stepLevelTime) : 0;
                 if (frozenFlag == 0) {
                     ++engine->batFrozenFlagPlans;
                     engine->batFrozenFlagSteps += frozenSteps;
@@ -1137,13 +1135,14 @@ static float g_skippedVisDt = 0.0f;
             }
         }
 
-        double timeWarp = std::clamp(static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
-        double timestep = engine->fixedPhysicsDelta(timeWarp);
+        const double timeWarp = std::clamp(static_cast<double>(layer->m_gameState.m_timeWarp), 0.1, 2.0);
+        const double stepLevelTime = engine->fixedSimulationDelta();
+        const double timestep = engine->fixedPhysicsDelta(timeWarp);
 
         TickStepPlanner planner;
         planner.accumulated = *extraDelta;
-        int64_t wantedSteps = static_cast<int64_t>(planner.planSteps(timestep));
-        engine->sampleWantSum += static_cast<double>(wantedSteps) * timestep;
+        int64_t wantedSteps = static_cast<int64_t>(planner.planSteps(stepLevelTime));
+        engine->sampleWantSum += static_cast<double>(wantedSteps) * stepLevelTime;
 
         if (frameDt > 0.5) {
             static double lastBigDtLogWall = 0.0;
@@ -1206,7 +1205,7 @@ static float g_skippedVisDt = 0.0f;
         if (skkbot2::render::Renderer::get().isRecording()) {
             promisedFrame = static_cast<double>(frameDt);
         }
-        const double steadyState = timestep > 0.0 ? promisedFrame / timestep : 1.0;
+        const double steadyState = stepLevelTime > 0.0 ? promisedFrame / stepLevelTime : 1.0;
 
         const bool isRendering = skkbot2::render::Renderer::get().isRecording();
         int64_t stepCap = std::numeric_limits<int64_t>::max();
@@ -1230,8 +1229,9 @@ static float g_skippedVisDt = 0.0f;
         int64_t steps = lockDeltaActive ? wantedSteps : std::min<int64_t>(wantedSteps, stepCap);
 
         const double carryBefore = *extraDelta;
+        const double totalLevelDelta = static_cast<double>(steps) * stepLevelTime;
         double totalDelta = static_cast<double>(steps) * timestep;
-        *extraDelta -= totalDelta;
+        *extraDelta -= totalLevelDelta;
         if (realTimeActive && !lockDeltaActive && !isRendering && steps < wantedSteps) {
             constexpr double kRealTimeMaxBacklog = 0.10;
             if (*extraDelta > kRealTimeMaxBacklog) {
@@ -1241,7 +1241,7 @@ static float g_skippedVisDt = 0.0f;
         }
 
         if (steps < wantedSteps) {
-            const double backlog = static_cast<double>(wantedSteps - steps) * timestep;
+            const double backlog = static_cast<double>(wantedSteps - steps) * stepLevelTime;
             ++engine->lockBacklogDrops;
             engine->lockBacklogDropped += backlog;
             static double lastBacklogLogWall = 0.0;
@@ -1632,7 +1632,7 @@ static float g_skippedVisDt = 0.0f;
         batProbe(layer, stepsServed, totalDelta, planLevelBefore, engine);
         g_lastPlanWasFrozen = false;
         g_lastPlanStepsServed = stepsServed;
-        g_lastPlanSimDelta = simDeltaServed;
+        g_lastPlanSimDelta = static_cast<double>(stepsServed) * stepLevelTime;
     }}
 
 void resetSimulationTimingState() {

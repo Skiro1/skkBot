@@ -413,6 +413,15 @@ struct CheckpointStateBundle {
 
     std::array<bool, 6> clickReleased = { true, true, true, true, true, true };
 
+    bool hasRuntimeExtras = false;
+    bool dualTouchTrigger = false;
+    bool p1CollidingBetweenSteps = false;
+    bool p2CollidingBetweenSteps = false;
+    double timePlayed = 0.0;
+    int tickIndex = 0;
+    int clickIndex = 0;
+    std::vector<int> persistentTimerItemSet;
+
     GameObject* player1CollisionBlock = nullptr;
     GameObject* player2CollisionBlock = nullptr;
     double extraDelta = 0.0;

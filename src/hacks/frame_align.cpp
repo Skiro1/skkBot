@@ -1,24 +1,51 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
 #include <atomic>
+#include <cmath>
 
 #include "../logger/logger.hpp"
 #include "../skkBot.hpp"
 #include "../skc/skc_frame.hpp"
+#include "../trajectory/trajectory.hpp"
 
 using namespace geode::prelude;
 
 namespace skkbot2::framealign {
 
 static std::atomic<bool> g_logsEnabled{false};
-static std::atomic<bool> g_patchCubeSnap{true};
+static std::atomic<bool> g_patchCubeSnap{false};
 static std::atomic<bool> g_initialized{false};
+
+struct PendingPortalPhase {
+    bool valid = false;
+    float speed = 0.0f;
+    double edgeX = 0.0;
+    int attempt = -1;
+};
+static PendingPortalPhase g_pendingPortal[2] = {};
+
+static float speedPortalValue(int objectId) {
+    switch (objectId) {
+        case 200: return 0.7f;
+        case 201: return 0.9f;
+        case 202: return 1.1f;
+        case 203: return 1.3f;
+        case 1334: return 1.6f;
+        default: return 0.0f;
+    }
+}
 
 void refreshFromSettings() {
     auto* mod = Mod::get();
+    if (mod && !mod->getSavedValue<bool>("gui_frame_align_patch_reset_v1", false)) {
+        mod->setSavedValue("gui_frame_align_patch", false);
+        mod->setSavedValue("gui_frame_align_patch_reset_v1", true);
+        skkbot2::Logger::get().info("[FRAME-ALIGN] one-time migration: Frame Align Patch forced OFF");
+    }
     g_logsEnabled.store(mod && mod->getSavedValue<bool>("gui_frame_align_logs", false), std::memory_order_relaxed);
-    g_patchCubeSnap.store(mod && mod->getSavedValue<bool>("gui_frame_align_patch", true), std::memory_order_relaxed);
+    g_patchCubeSnap.store(mod && mod->getSavedValue<bool>("gui_frame_align_patch", false), std::memory_order_relaxed);
     g_initialized.store(true, std::memory_order_relaxed);
 }
 
@@ -82,6 +109,26 @@ void logEvent(char const* tag, char const* detail) {
 
 }
 
+class $modify(SkkFrameAlignBaseGameLayer, GJBaseGameLayer) {
+    void playerTouchedTrigger(PlayerObject* player, EffectGameObject* object) {
+        if (player && object &&
+            skkbot2::framealign::patchCubeSnapEnabled() &&
+            !skk::trajectory::isSimulating()) {
+            const float speed = skkbot2::framealign::speedPortalValue(object->m_objectID);
+            if (speed > 0.0f && !player->m_isPlatformer && !player->m_isSideways && !player->m_isGoingLeft) {
+                const int slot = player->m_isSecondPlayer ? 1 : 0;
+                const float halfW = player->getObjectRect().size.width * 0.5f;
+                const double edgeX = static_cast<double>(object->getObjectRect().getMinX()) - static_cast<double>(halfW);
+                auto* pl = PlayLayer::get();
+                skkbot2::framealign::g_pendingPortal[slot] = {
+                    true, speed, edgeX, pl ? pl->m_attempts : -1
+                };
+            }
+        }
+        GJBaseGameLayer::playerTouchedTrigger(player, object);
+    }
+};
+
 class $modify(SkkFrameAlignPlayerObject, PlayerObject) {
     void updateTimeMod(float speed, bool noEffects) {
         const bool doLog = skkbot2::framealign::logsEnabled();
@@ -112,6 +159,36 @@ class $modify(SkkFrameAlignPlayerObject, PlayerObject) {
         }
 
         PlayerObject::updateTimeMod(speed, noEffects);
+
+        if (skkbot2::framealign::patchCubeSnapEnabled() && !skk::trajectory::isSimulating()) {
+            const int slot = this->m_isSecondPlayer ? 1 : 0;
+            auto& pending = skkbot2::framealign::g_pendingPortal[slot];
+            auto* pl = PlayLayer::get();
+            const int curAttempt = pl ? pl->m_attempts : -1;
+            if (pending.valid && pending.attempt == curAttempt && pending.speed == speed) {
+                if (!this->m_isPlatformer && !this->m_isSideways && !this->m_isGoingLeft &&
+                    before != speed && before > 0.0f && speed > 0.0f) {
+                    const double pxAfter = static_cast<double>(this->getPositionX());
+                    const double overshoot = pxAfter - pending.edgeX;
+                    const double oldRate = static_cast<double>(before) * static_cast<double>(beforeMul);
+                    const double newRate = static_cast<double>(speed) * static_cast<double>(this->m_speedMultiplier);
+                    const double maxOvershoot = oldRate * (1.0 / 60.0);
+                    if (oldRate > 0.0 && newRate > 0.0 && overshoot > 0.0 && overshoot <= maxOvershoot) {
+                        const double newX = pending.edgeX + overshoot * (newRate / oldRate);
+                        this->setPositionX(static_cast<float>(newX));
+                        this->m_position.x = static_cast<float>(newX);
+                        if (doLog) {
+                            skkbot2::Logger::get().info(
+                                "[FRAME-ALIGN][PORTAL-PHASE] p={} speed {:.4f}->{:.4f} edgeX={:.6f} "
+                                "x {:.6f}->{:.6f} (dx={:.6f})",
+                                this->m_isSecondPlayer ? "P2" : "P1",
+                                before, speed, pending.edgeX, pxAfter, newX, newX - pxAfter);
+                        }
+                    }
+                }
+                pending.valid = false;
+            }
+        }
 
         if (doLog) {
             auto* eng = ReplayEngine::get();

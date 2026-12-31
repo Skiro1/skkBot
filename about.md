@@ -73,11 +73,13 @@ compatibility):
 - **[Antic's Counter](https://geode-sdk.org/mods/anticroom.antics-counter)** by anticroom — frame window sound effects (0f–6f SFX by Exiled_Shade), dynamic ms/Hz timing HUD fade logic, and subframe band styling concepts
 - **[Echo](https://echogd.com/)** — replay codec ideas, drift detection, step tracing, timing insights
 - **[EclipseMenu](https://eclipse.menu/)** — GDR2 macro format compatibility
+- **[Feather](https://github.com/nebula17329/Feather)** by nebula17329 — pixel-exact `CCSprite::updateColor` fast-path (GPL-3.0 port)
 - **[frame-window-counter](https://github.com/C0nscious/frame-window-counter)** by C0nscious — frame window analysis and visual counter insights
+- **[GDH](https://gitlab.com/tobyadd/GDH/-/releases)** — replay format compatibility and dynamic portal bounds insights for Show Trajectory
 - **[GucciBot](https://github.com/Nigelx1/GucciBot)** — GBR format, practice range & tooling concepts
 - **[NaN GD](https://www.youtube.com/@nandl)** — original inspiration for the visual Frame Window Counter UI, subframe counting methodology (240Hz CBF frame windows), and live ms & Hz readout styling
 - **[Neverhook](https://github.com/DeMaxi1337/Neverhook)** — replay format compatibility
-- **[Silicate](https://geode-sdk.org/mods/peony.silicate)** — recording & rendering techniques (FBO capture, audio pumping)
+- **[Silicate](https://geode-sdk.org/mods/peony.silicate)** — recording & rendering techniques (FBO capture, audio pumping) and 2.2091 practice-checkpoint scalar/set fields (`silicate-upstream`)
 - **[ToastyReplay](https://toastyreplay.xyz/#pricing)** / **[ToastyReplay Lite](https://geode-sdk.org/mods/toastexgd.toastyreplay-lite)** — replay format compatibility
 - **[Vbot](https://github.com/Vbot-Macro/Vbot)** — TPS bypass approach, step patching, frame-window tooling
 - **[Xenon](https://xenon.baleszka.dev/)** — CBF handling, NOP patches, queue sanitization practices

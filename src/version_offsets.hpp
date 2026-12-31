@@ -240,6 +240,15 @@ inline constexpr Site kVarianceGeneratorSite{
     "gd",
 };
 
+inline constexpr Site kCocosSpriteUpdateColor{
+    "cocos.sprite.update_color",
+    0x90690,
+    "80 B9 2C 02 00 00 00 0F B6 91 4A 01 00 00 44 0F B6 81 4B 01",
+    "CCSprite::updateColor — pixel-exact fast-path (Feather GPL-3.0)",
+    "Feather VisibilityOptimization.cpp + проверка FNV-1a 0xD3 = 0xedc7e94f912bb1d2 в живом libcocos2d.dll 2.2091",
+    "cocos",
+};
+
 inline constexpr const Site* kSites[] = {
     &kTpsExpectedTicks,
     &kStepGridStepCount,
@@ -261,6 +270,7 @@ inline constexpr const Site* kSites[] = {
     &kUiLayerHandleAction,
     &kCocosDispatchToTopDelegate,
     &kCollisionBoundsCheckSite,
+    &kCocosSpriteUpdateColor,
 };
 
 

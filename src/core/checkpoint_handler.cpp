@@ -747,6 +747,9 @@ CheckpointStateBundle CheckpointStateManager::capture(
     checkpoint.teleportRandomState = rng.teleportState;
 
     checkpoint.brokenObjects = BrokenObjectTracker::get().getBrokenObjects();
+    std::erase_if(checkpoint.brokenObjects, [](GameObject* o) {
+        return !o || (!o->m_isDisabled && !o->m_isDisabled2);
+    });
 
     if (playLayer->m_effectManager) {
         for (auto& [id, count] : playLayer->m_effectManager->m_persistentItemCountMap) {
@@ -794,7 +797,49 @@ CheckpointStateBundle CheckpointStateManager::capture(
     }
     checkpoint.hasLayerState = true;
 
+    checkpoint.dualTouchTrigger = playLayer->m_dualTouchTrigger;
+    checkpoint.p1CollidingBetweenSteps = playLayer->m_player1 ? playLayer->m_player1->m_collidingBetweenSteps : false;
+    checkpoint.p2CollidingBetweenSteps = playLayer->m_player2 ? playLayer->m_player2->m_collidingBetweenSteps : false;
+    checkpoint.timePlayed = playLayer->m_timePlayed;
+    checkpoint.tickIndex = playLayer->m_tickIndex;
+    checkpoint.clickIndex = playLayer->m_clickIndex;
+    checkpoint.persistentTimerItemSet.clear();
+    if (playLayer->m_effectManager) {
+        const auto& timerSet = playLayer->m_effectManager->m_persistentTimerItemSet;
+        checkpoint.persistentTimerItemSet.reserve(timerSet.size());
+        for (int id : timerSet) {
+            checkpoint.persistentTimerItemSet.push_back(id);
+        }
+    }
+    checkpoint.hasRuntimeExtras = true;
+
     return checkpoint;
+}
+
+void CheckpointStateManager::restoreRuntimeExtras(
+    GJBaseGameLayer* playLayer,
+    CheckpointStateBundle const& checkpoint
+) {
+    if (!playLayer || !checkpoint.hasRuntimeExtras) {
+        return;
+    }
+    playLayer->m_dualTouchTrigger = checkpoint.dualTouchTrigger;
+    if (playLayer->m_player1) {
+        playLayer->m_player1->m_collidingBetweenSteps = checkpoint.p1CollidingBetweenSteps;
+    }
+    if (playLayer->m_player2 && checkpoint.hasFullPlayer2) {
+        playLayer->m_player2->m_collidingBetweenSteps = checkpoint.p2CollidingBetweenSteps;
+    }
+    playLayer->m_timePlayed = checkpoint.timePlayed;
+    playLayer->m_tickIndex = checkpoint.tickIndex;
+    playLayer->m_clickIndex = checkpoint.clickIndex;
+    if (playLayer->m_effectManager) {
+        auto& timerSet = playLayer->m_effectManager->m_persistentTimerItemSet;
+        timerSet.clear();
+        for (int id : checkpoint.persistentTimerItemSet) {
+            timerSet.insert(id);
+        }
+    }
 }
 
 void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointStateBundle const& checkpoint) {
@@ -812,6 +857,7 @@ void CheckpointStateManager::restore(GJBaseGameLayer* playLayer, CheckpointState
         playLayer->m_unk3380 = checkpoint.unk3380;
         skk::restoreGameObjectPhysics(checkpoint.gameObjectPhysics, playLayer->m_gameState.m_gameObjectPhysics);
     }
+    restoreRuntimeExtras(playLayer, checkpoint);
 
     if (checkpoint.hasLayerState) {
         playLayer->m_gameState.m_timeWarp = checkpoint.timeWarp;

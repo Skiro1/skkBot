@@ -476,6 +476,8 @@ void ReplayEngine::simulateQueuedSubstepTick(
 }
 
 namespace {
+static int g_deferTeleportToGdTick = -1;
+
 inline void pinPlayerPosition(PlayerObject* player, cocos2d::CCPoint const& pos) {
     if (!player) {
         return;
@@ -1983,15 +1985,30 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                                 return;
                             }
                         }
+                        if (portalKind == PortalKind::Ahead && pExit->tick - pEntry->tick <= 1) {
+                            g_deferTeleportToGdTick = effectiveTick;
+                            seamVisual("ahead_defer_to_gd");
+                            skkbot2::log::info(
+                                "prePhyPin objectless jump (ahead, defer to GD): effTick={} jump={:.1f}px entry=({:.1f},{:.1f})@{} exit=({:.1f},{:.1f})@{}",
+                                effectiveTick, jumpLen,
+                                pEntry->p1x, pEntry->p1y, pEntry->tick,
+                                pExit->p1x, pExit->p1y, pExit->tick);
+                            portalKind = PortalKind::None;
+                            return;
+                        }
+                        const float snapDx = pExit->p1x - sx;
                         pinPlayerPosition(playLayer->m_player1, { pExit->p1x, pExit->p1y });
                         playLayer->m_player1->m_yVelocity = pExit->p1vy;
                         playLayer->m_player1->m_yVelocityBeforeSlope = pExit->p1vyb;
                         playLayer->m_player1->setRotation(pExit->p1rot);
                         playLayer->m_player1->m_wasTeleported = true;
+                        if (std::abs(snapDx) > 60.0f) {
+                            playLayer->m_gameState.m_cameraPosition.x += snapDx;
+                        }
                         seamVisual("snap");
                         skkbot2::log::info(
-                            "prePhyPin instant seam snap: effTick={} cur=({:.1f},{:.1f})->exit=({:.1f},{:.1f})@{} jump={:.1f}px (reproduced as recorded)",
-                            effectiveTick, sx, sy, pExit->p1x, pExit->p1y, pExit->tick, jumpLen);
+                            "prePhyPin instant seam snap: effTick={} cur=({:.1f},{:.1f})->exit=({:.1f},{:.1f})@{} jump={:.1f}px camDx={:.1f} (reproduced as recorded)",
+                            effectiveTick, sx, sy, pExit->p1x, pExit->p1y, pExit->tick, jumpLen, snapDx);
                         portalKind = PortalKind::None;
                         return;
                     }
@@ -2253,9 +2270,23 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                     bool const sameX = std::abs(dx1) <= kRouteBehindXEps;
                     constexpr float kSnapEscalationPx = 120.0f;
                     if (d1 >= kSnapEscalationPx) {
+                        if (g_deferTeleportToGdTick == effectiveTick) {
+                            g_deferTeleportToGdTick = -1;
+                            skkbot2::log::info(
+                                "reconcilePF defer (ahead teleport): tick={} pfIdx={}/{} cur=({:.1f},{:.1f}) want=({:.1f},{:.1f}) dist={:.1f}",
+                                effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
+                                preP1x, preP1y, pf.p1x, pf.p1y, d1);
+                            ++engine->perFramePlaybackIndex;
+                            ++framesAppliedThisTick;
+                            continue;
+                        }
+                        const float snapDx = pf.p1x - preP1x;
                         pinPlayerPosition(playLayer->m_player1, { pf.p1x, pf.p1y });
                         playLayer->m_player1->m_yVelocity = pf.p1vy;
                         playLayer->m_player1->m_yVelocityBeforeSlope = pf.p1vyb;
+                        if (std::abs(snapDx) > 60.0f) {
+                            playLayer->m_gameState.m_cameraPosition.x += snapDx;
+                        }
                         engine->postCollisionPinP1 = true;
                         engine->postCollisionPinP1x = pf.p1x;
                         engine->postCollisionPinP1y = pf.p1y;
@@ -2263,9 +2294,9 @@ class $modify(MacroEngineBaseLayer, GJBaseGameLayer) {
                         engine->postCollisionPinP1vyb = pf.p1vyb;
                         engine->postCollisionPinP1onG = playLayer->m_player1->m_isOnGround;
                         skkbot2::log::info(
-                            "reconcilePF snap (large gap): tick={} pfIdx={}/{} cur=({:.1f},{:.1f})->want({:.1f},{:.1f}) dist={:.1f} sameX={}",
+                            "reconcilePF snap (large gap): tick={} pfIdx={}/{} cur=({:.1f},{:.1f})->want({:.1f},{:.1f}) dist={:.1f} sameX={} camDx={:.1f}",
                             effectiveTick, engine->perFramePlaybackIndex, perFrames->size(),
-                            preP1x, preP1y, pf.p1x, pf.p1y, d1, sameX ? 1 : 0);
+                            preP1x, preP1y, pf.p1x, pf.p1y, d1, sameX ? 1 : 0, snapDx);
                         ++engine->perFramePlaybackIndex;
                         ++framesAppliedThisTick;
                         continue;

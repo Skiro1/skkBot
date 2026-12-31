@@ -70,4 +70,9 @@ public:
     );
 
     static void restore(GJBaseGameLayer* playLayer, CheckpointStateBundle const& checkpoint);
+
+    static void restoreRuntimeExtras(
+        GJBaseGameLayer* playLayer,
+        CheckpointStateBundle const& checkpoint
+    );
 };
