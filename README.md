@@ -66,8 +66,6 @@ renderer using bundled FFmpeg — no extra downloads needed.
      `%localappdata%\GeometryDash\geode\mods\skiro1.skk-bot\ffmpeg\`
    - If automatic download fails, you can download `dll.zip` or `dll.rar` manually from:
      - [GitHub Release (dll.zip)](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.zip)
-     - [GitHub Release (dll.zip)](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.zip)
-     - [GitHub Release (dll.rar)](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.rar)
      - [GitHub Release (dll.rar)](https://github.com/Skiro1/skkBot/releases/download/ffmpeg/dll.rar)
      and extract the 7 DLL files directly into the `ffmpeg` folder, then click **RELOAD FFMPEG**.
 
